@@ -68,6 +68,22 @@ class CalcularResumoFinanceiroUseCaseTest {
     }
 
     @Test
+    fun `desconto total zera o valor final`() {
+        val resumo = useCase(
+            itens = itensExemplo,
+            margemExtrasPercentual = 10.0,
+            diasTrabalhados = 3.0,
+            valorDiaria = 200.0,
+            custoFrete = 120.0,
+            valorSobrescritoManual = 0.0,
+        )
+
+        assertEquals(1437.20, resumo.totalCalculado, 0.001)
+        assertEquals(0.0, resumo.valorFinalSalvo, 0.001)
+        assertEquals(-1437.20, resumo.ajusteComercial!!, 0.001)
+    }
+
+    @Test
     fun `sobrescrita manual maior calcula ajuste comercial positivo`() {
         val resumo = useCase(
             itens = itensExemplo,
