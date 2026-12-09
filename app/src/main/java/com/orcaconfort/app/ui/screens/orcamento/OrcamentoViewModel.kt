@@ -62,12 +62,45 @@ data class ItemMaterialUi(
     val quantidadeTexto: String,
 )
 
+/**
+ * Sub-passo automático da Etapa 4 (um input por tela).
+ *
+ * A ordem é montada dinamicamente: primeiro cada material calculado, depois mão de obra e frete,
+ * com [MargemMateriais] como penúltimo sub-passo e [OQueSeraSubstituido] como último
+ * (este último somente em reformas).
+ */
+sealed interface SubPassoMateriais {
+    /** Quantidade editável de um material da lista. */
+    data class QuantidadeMaterial(val indiceMaterial: Int) : SubPassoMateriais
+
+    /** Dias trabalhados (mão de obra). */
+    data object DiasTrabalhados : SubPassoMateriais
+
+    /** Valor da diária em R$. */
+    data object ValorDiaria : SubPassoMateriais
+
+    /** Frete em R$. */
+    data object Frete : SubPassoMateriais
+
+    /** Margem de materiais extras (%) — penúltimo sub-passo da Etapa 4. */
+    data object MargemMateriais : SubPassoMateriais
+
+    /** O que será substituído (reforma) — último sub-passo da Etapa 4. */
+    data object OQueSeraSubstituido : SubPassoMateriais
+}
+
 data class OrcamentoUiState(
     val orcamentoId: Long = 0L,
     val criadoEm: Long = System.currentTimeMillis(),
     val status: StatusOrcamento = StatusOrcamento.PENDENTE,
     val passoAtual: Int = 1,
     val numeroOrcamento: String = "#NOVO",
+
+    // Passo-a-passo automático dentro dos passos 3 e 4
+    /** Índice da peça exibida no sub-passo atual da Etapa 3. */
+    val subPassoPeca: Int = 0,
+    /** Índice do sub-passo atual da Etapa 4 (ver [SubPassoMateriais]). */
+    val subPassoMateriais: Int = 0,
 
     // Passo 1 - Dados do cliente
     val nomeCliente: String = "",
@@ -85,8 +118,10 @@ data class OrcamentoUiState(
     val tecidoSelecionado: TecidoOpcaoUi? = null,
     val corSelecionada: String = "Cinza",
 
-    // Passo 3 - Medidas e reforma
+    // Passo 3 - Peças (medidas individuais de cada peça)
     val dimensoesPecas: List<DimensaoPecaUi> = listOf(DimensaoPecaUi()),
+
+    // Passo 4 - O que será substituído (reforma; último sub-passo da Etapa 4)
     val substituirMadeira: Boolean = false,
     val substituirEspuma: Boolean = false,
     val substituirMolas: Boolean = false,
@@ -100,8 +135,8 @@ data class OrcamentoUiState(
     val valorDiaria: String = "200,00",
     val valorFrete: String = "0,00",
 
-    // Passo 5 - Resumo financeiro e sobrescrita manual
-    val valorFinalSobrescrito: String = "",
+    // Passo 5 - Resumo financeiro e desconto em reais sobre o valor total
+    val descontoReais: String = "",
     val resumoFinanceiro: ResumoFinanceiro = ResumoFinanceiro(),
 
     // Estado de persistência, geração de PDF e mensagens de validação
@@ -283,8 +318,13 @@ class OrcamentoViewModel @Inject constructor(
                 diasTrabalhados = Formatadores.formatarQuantidade(orcamento.financeiro.diasTrabalhados),
                 valorDiaria = Formatadores.formatarValorSemSimbolo(orcamento.financeiro.valorDiaria),
                 valorFrete = Formatadores.formatarValorSemSimbolo(orcamento.financeiro.custoFrete),
-                valorFinalSobrescrito = orcamento.financeiro.valorSobrescritoManual
-                    ?.let { Formatadores.formatarValorSemSimbolo(it) }
+                // Reconstitui o desconto a partir do valor final salvo (total - override).
+                descontoReais = orcamento.financeiro.valorSobrescritoManual
+                    ?.let { manual ->
+                        (orcamento.financeiro.totalCalculado - manual)
+                            .takeIf { it > 0.005 }
+                            ?.let { Formatadores.formatarValorSemSimbolo(it) }
+                    }
                     .orEmpty(),
                 resumoFinanceiro = orcamento.financeiro,
             )
@@ -296,34 +336,99 @@ class OrcamentoViewModel @Inject constructor(
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Navegação entre passos (1..5)
+    // Navegação entre passos (1..5) com passo-a-passo automático nos passos 3 e 4
     // ---------------------------------------------------------------------------------------------
 
+    companion object {
+        const val TOTAL_PASSOS = 5
+        const val PASSO_PECAS = 3
+        const val PASSO_MATERIAIS = 4
+    }
+
     fun irParaPasso(passo: Int) {
-        val destino = passo.coerceIn(1, 5)
-        if (destino >= 4) {
+        val destino = passo.coerceIn(1, TOTAL_PASSOS)
+        if (destino >= PASSO_MATERIAIS) {
             recalcularMateriaisSeNecessario()
         }
-        _uiState.update { it.copy(passoAtual = destino) }
+        _uiState.update {
+            it.copy(
+                passoAtual = destino,
+                subPassoPeca = 0,
+                subPassoMateriais = 0,
+            )
+        }
     }
 
+    /**
+     * "Próximo": primeiro avança o sub-passo automático dentro do passo atual
+     * (peça seguinte na Etapa 3; próximo input na Etapa 4) e só então vai ao próximo passo.
+     */
     fun proximoPasso() {
-        val proximo = (_uiState.value.passoAtual + 1).coerceAtMost(5)
-        if (proximo >= 4) {
-            recalcularMateriaisSeNecessario()
+        val estado = _uiState.value
+        when (estado.passoAtual) {
+            PASSO_PECAS -> {
+                val ultimaPeca = estado.dimensoesPecas.size.coerceAtLeast(1) - 1
+                if (estado.subPassoPeca < ultimaPeca) {
+                    _uiState.update { it.copy(subPassoPeca = it.subPassoPeca + 1) }
+                } else {
+                    irParaPasso(PASSO_MATERIAIS)
+                }
+            }
+            PASSO_MATERIAIS -> {
+                val totalSubPassos = subPassosMateriais(estado).size
+                if (estado.subPassoMateriais < totalSubPassos - 1) {
+                    _uiState.update { it.copy(subPassoMateriais = it.subPassoMateriais + 1) }
+                } else {
+                    irParaPasso(PASSO_MATERIAIS + 1) // próximo passo (Resumo)
+                }
+            }
+            else -> irParaPasso(estado.passoAtual + 1)
         }
-        _uiState.update { it.copy(passoAtual = proximo) }
     }
 
+    /**
+     * "Voltar"/back: primeiro volta um sub-passo automático dentro do passo atual
+     * e só então volta ao passo anterior. Retorna false quando já está no início do Passo 1.
+     */
     fun passoAnterior(): Boolean {
-        val atual = _uiState.value.passoAtual
-        return if (atual > 1) {
-            _uiState.update { it.copy(passoAtual = atual - 1) }
-            true
-        } else {
-            false
+        val estado = _uiState.value
+        return when (estado.passoAtual) {
+            PASSO_PECAS -> {
+                if (estado.subPassoPeca > 0) {
+                    _uiState.update { it.copy(subPassoPeca = it.subPassoPeca - 1) }
+                } else {
+                    irParaPasso(PASSO_PECAS - 1)
+                }
+                true
+            }
+            PASSO_MATERIAIS -> {
+                if (estado.subPassoMateriais > 0) {
+                    _uiState.update { it.copy(subPassoMateriais = it.subPassoMateriais - 1) }
+                } else {
+                    // volta para a última peça da Etapa 3
+                    val ultimaPeca = estado.dimensoesPecas.size.coerceAtLeast(1) - 1
+                    _uiState.update {
+                        it.copy(passoAtual = PASSO_PECAS, subPassoMateriais = 0, subPassoPeca = ultimaPeca)
+                    }
+                }
+                true
+            }
+            1 -> false
+            else -> {
+                irParaPasso(estado.passoAtual - 1)
+                true
+            }
         }
     }
+
+    /**
+     * Monta a sequência de sub-passos automáticos da Etapa 4, um input por tela.
+     *
+     * Ordem: quantidade de cada material, dias trabalhados, valor da diária, frete,
+     * **margem de materiais (penúltimo)** e **o que será substituído (último, somente reforma)**.
+     */
+    fun subPassosMateriais(estado: OrcamentoUiState = _uiState.value): List<SubPassoMateriais> =
+        montarSubPassosMateriais(estado)
 
     // ---------------------------------------------------------------------------------------------
     // Etapa 1 — Dados do cliente e tipo de serviço
@@ -381,12 +486,13 @@ class OrcamentoViewModel @Inject constructor(
             estadoAtual.copy(
                 numeroPecas = apenasDigitos,
                 dimensoesPecas = novaLista,
+                subPassoPeca = estadoAtual.subPassoPeca.coerceAtMost(quantidade - 1).coerceAtLeast(0),
             )
         }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Etapa 3 — Dimensões por peça e checklist de reforma
+    // Etapa 3 — Dimensões por peça (uma peça por sub-passo)
     // ---------------------------------------------------------------------------------------------
 
     fun atualizarDimensaoPeca(
@@ -423,14 +529,23 @@ class OrcamentoViewModel @Inject constructor(
                 substituirChapas = chapas,
             )
         }
+        // "O que será substituído" influencia os materiais; recalcula sem perder edições manuais.
+        recalcularMateriaisSeNecessario()
     }
 
     // ---------------------------------------------------------------------------------------------
     // Etapa 4 — Materiais (RN04: edição aberta) e parâmetros financeiros
     // ---------------------------------------------------------------------------------------------
 
-    /** Força o recálculo automático dos materiais pelas fórmulas da Seção 2. */
+    /** Força o recálculo automático dos materiais pelas fórmulas da Seção 2 (descarta edições manuais). */
     fun recalcularMateriaisAutomaticamente() {
+        _uiState.update { estado ->
+            estado.copy(
+                itensMateriais = estado.itensMateriais.map {
+                    it.copy(item = it.item.copy(editadoManualmente = false))
+                }
+            )
+        }
         ultimaAssinaturaCalculo = null
         recalcularMateriaisSeNecessario()
     }
@@ -478,13 +593,13 @@ class OrcamentoViewModel @Inject constructor(
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Etapa 5 — Sobrescrita manual do valor final e salvamento no Room
+    // Etapa 5 — Desconto em reais sobre o valor total e salvamento no Room
     // ---------------------------------------------------------------------------------------------
 
-    fun atualizarValorFinal(valor: String) {
+    fun atualizarDesconto(valor: String) {
         val filtrado = filtrarNumeroDecimal(valor)
         _uiState.update { estado ->
-            val atualizado = estado.copy(valorFinalSobrescrito = filtrado)
+            val atualizado = estado.copy(descontoReais = filtrado)
             atualizado.copy(resumoFinanceiro = calcularFinanceiroPara(atualizado))
         }
     }
@@ -593,34 +708,79 @@ class OrcamentoViewModel @Inject constructor(
             catalogo = catalogoAtual,
         )
 
+        // Preserva edições manuais (RN04) de itens que continuam na lista após o recálculo.
+        val manuaisAnteriores = estado.itensMateriais
+            .filter { it.item.editadoManualmente }
+            .associateBy { it.item.chaveMaterial }
+
         val itensUi = itensCalculados.map { item ->
-            ItemMaterialUi(
-                item = item,
-                quantidadeTexto = Formatadores.formatarQuantidade(item.quantidade),
-            )
+            val manual = manuaisAnteriores[item.chaveMaterial]
+            if (manual != null) {
+                ItemMaterialUi(
+                    item = item.copy(
+                        quantidade = manual.item.quantidade,
+                        custoTotal = Formatadores.arredondar2Casas(manual.item.quantidade * item.precoUnitarioSnapshot),
+                        editadoManualmente = true,
+                    ),
+                    quantidadeTexto = manual.quantidadeTexto,
+                )
+            } else {
+                ItemMaterialUi(
+                    item = item,
+                    quantidadeTexto = Formatadores.formatarQuantidade(item.quantidade),
+                )
+            }
         }
 
         ultimaAssinaturaCalculo = assinaturaAtual
         _uiState.update { atual ->
             val comItens = atual.copy(itensMateriais = itensUi)
-            comItens.copy(resumoFinanceiro = calcularFinanceiroPara(comItens))
+            val totalSubPassos = subPassosMateriais(comItens).size
+            comItens.copy(
+                resumoFinanceiro = calcularFinanceiroPara(comItens),
+                subPassoMateriais = atual.subPassoMateriais.coerceAtMost(totalSubPassos - 1).coerceAtLeast(0),
+            )
         }
     }
 
     private fun calcularFinanceiroPara(estado: OrcamentoUiState): ResumoFinanceiro {
-        val manual = estado.valorFinalSobrescrito
+        val itens = estado.itensMateriais.map { it.item }
+        val margem = Formatadores.parseNumeroPtBr(estado.margemMateriaisExtras)
+        val dias = Formatadores.parseNumeroPtBr(estado.diasTrabalhados)
+        val diaria = Formatadores.parseNumeroPtBr(estado.valorDiaria)
+        val frete = Formatadores.parseNumeroPtBr(estado.valorFrete)
+
+        // Total calculado antes do desconto (base para aplicar o desconto em reais).
+        val base = calcularResumoFinanceiroUseCase(
+            itens = itens,
+            margemExtrasPercentual = margem,
+            diasTrabalhados = dias,
+            valorDiaria = diaria,
+            custoFrete = frete,
+        )
+
+        val desconto = estado.descontoReais
             .takeIf { it.isNotBlank() }
             ?.let { Formatadores.parseNumeroPtBr(it) }
             ?.takeIf { it > 0.0 }
 
-        return calcularResumoFinanceiroUseCase(
-            itens = estado.itensMateriais.map { it.item },
-            margemExtrasPercentual = Formatadores.parseNumeroPtBr(estado.margemMateriaisExtras),
-            diasTrabalhados = Formatadores.parseNumeroPtBr(estado.diasTrabalhados),
-            valorDiaria = Formatadores.parseNumeroPtBr(estado.valorDiaria),
-            custoFrete = Formatadores.parseNumeroPtBr(estado.valorFrete),
-            valorSobrescritoManual = manual,
-        )
+        // Desconto em reais vira o valor final (nunca abaixo de zero). Sem desconto, usa o total.
+        val valorFinalManual = desconto?.let {
+            Formatadores.arredondar2Casas((base.totalCalculado - it).coerceAtLeast(0.0))
+        }
+
+        return if (valorFinalManual == null) {
+            base
+        } else {
+            calcularResumoFinanceiroUseCase(
+                itens = itens,
+                margemExtrasPercentual = margem,
+                diasTrabalhados = dias,
+                valorDiaria = diaria,
+                custoFrete = frete,
+                valorSobrescritoManual = valorFinalManual,
+            )
+        }
     }
 
     private fun montarOrcamentoDominio(estado: OrcamentoUiState): Orcamento {
@@ -694,3 +854,25 @@ class OrcamentoViewModel @Inject constructor(
     private fun filtrarNumeroDecimal(texto: String): String =
         texto.filter { it.isDigit() || it == ',' || it == '.' }
 }
+
+/**
+ * Monta a sequência de sub-passos automáticos da Etapa 4, um input por tela.
+ *
+ * Ordem: quantidade de cada material, dias trabalhados, valor da diária, frete,
+ * **margem de materiais (penúltimo)** e **o que será substituído (último, somente reforma)**.
+ */
+fun montarSubPassosMateriais(estado: OrcamentoUiState): List<SubPassoMateriais> =
+    buildList {
+        estado.itensMateriais.forEachIndexed { index, _ ->
+            add(SubPassoMateriais.QuantidadeMaterial(index))
+        }
+        add(SubPassoMateriais.DiasTrabalhados)
+        add(SubPassoMateriais.ValorDiaria)
+        add(SubPassoMateriais.Frete)
+        // margem de materiais fica no penúltimo sub-passo da Etapa 4
+        add(SubPassoMateriais.MargemMateriais)
+        // o que será substituído fica como último sub-passo da Etapa 4 (somente em reformas)
+        if (estado.tipoServico == TipoServico.REFORMA) {
+            add(SubPassoMateriais.OQueSeraSubstituido)
+        }
+    }

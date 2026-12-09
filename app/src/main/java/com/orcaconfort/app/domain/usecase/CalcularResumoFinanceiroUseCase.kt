@@ -42,8 +42,9 @@ class CalcularResumoFinanceiroUseCase @Inject constructor() {
         val totalCalculado = Formatadores.arredondar2Casas(
             subtotalMateriais + valorMargemExtras + totalMaoDeObra + freteSeguro,
         )
+        // Aceita 0.0 para representar desconto total (valor final zerado).
         val sobrescritoLimpo = valorSobrescritoManual
-            ?.takeIf { it > 0.0 }
+            ?.takeIf { it >= 0.0 }
             ?.let { Formatadores.arredondar2Casas(it) }
 
         val valorFinalSalvo = sobrescritoLimpo ?: totalCalculado

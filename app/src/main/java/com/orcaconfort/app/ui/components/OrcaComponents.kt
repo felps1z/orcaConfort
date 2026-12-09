@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,15 +39,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -321,7 +328,7 @@ fun StepperHeader(
     currentStep: Int,
     onStepClick: (Int) -> Unit = {}
 ) {
-    val steps = listOf("Cliente", "Modelo", "Dimensões", "Materiais", "Resumo")
+    val steps = listOf("Cliente", "Modelo", "Peças", "Materiais", "Resumo")
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -406,8 +413,36 @@ fun OrcaTextField(
     trailingIcon: @Composable (() -> Unit)? = null,
     singleLine: Boolean = true,
     minHeight: Dp = 44.dp,
-    keyboardType: KeyboardType = KeyboardType.Text
+    keyboardType: KeyboardType = KeyboardType.Text,
+    focusRequester: FocusRequester? = null,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null
 ) {
+    // O texto exibido é sempre o valor externo (fonte da verdade), então a filtragem do
+    // ViewModel continua imediata. Só a seleção do cursor é local, para que ao focar um
+    // campo já preenchido o cursor fique no fim do texto (e não "atrás" do conteúdo).
+    var selecao by remember { mutableStateOf(TextRange(value.length)) }
+    var composicao by remember { mutableStateOf<TextRange?>(null) }
+    var ultimoTextoEmitido by remember { mutableStateOf(value) }
+
+    // Texto externo diferente do que o usuário acabou de digitar (troca de peça, recálculo,
+    // reset): reposiciona o cursor no fim.
+    LaunchedEffect(value) {
+        if (value != ultimoTextoEmitido) {
+            selecao = TextRange(value.length)
+            composicao = null
+            ultimoTextoEmitido = value
+        }
+    }
+
+    val selecaoAtual = TextRange(
+        selecao.start.coerceIn(0, value.length),
+        selecao.end.coerceIn(0, value.length),
+    )
+    val composicaoAtual = composicao?.takeIf {
+        it.start in 0..value.length && it.end in 0..value.length
+    }
+
     Column(modifier = modifier) {
         if (label.isNotEmpty()) {
             Text(
@@ -434,16 +469,37 @@ fun OrcaTextField(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = TextFieldValue(
+                        text = value,
+                        selection = selecaoAtual,
+                        composition = composicaoAtual,
+                    ),
+                    onValueChange = { novo ->
+                        selecao = novo.selection
+                        composicao = novo.composition
+                        ultimoTextoEmitido = novo.text
+                        if (novo.text != value) onValueChange(novo.text)
+                    },
                     singleLine = singleLine,
                     textStyle = TextStyle(
                         fontSize = 14.sp,
                         color = TextPrimary
                     ),
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+                    keyboardActions = if (onImeAction != null) {
+                        KeyboardActions(
+                            onNext = { onImeAction() },
+                            onDone = { onImeAction() },
+                            onGo = { onImeAction() },
+                            onSend = { onImeAction() }
+                        )
+                    } else {
+                        KeyboardActions.Default
+                    },
                     cursorBrush = SolidColor(PrimaryBlack),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                     decorationBox = { innerTextField ->
                         if (value.isEmpty() && placeholder.isNotEmpty()) {
                             Text(
