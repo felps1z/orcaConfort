@@ -49,7 +49,7 @@ class PerfilTapeceiroViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     nomeNegocio = perfil.nomeNegocio,
-                    telefone = perfil.telefone,
+                    telefone = Formatadores.somenteDigitos(perfil.telefone).take(11),
                     endereco = perfil.endereco,
                     instagram = perfil.instagram,
                     valorDiariaPadrao = Formatadores.formatarValorSemSimbolo(perfil.valorDiariaPadrao),
@@ -64,7 +64,7 @@ class PerfilTapeceiroViewModel @Inject constructor(
     }
 
     fun atualizarTelefone(valor: String) {
-        _uiState.update { it.copy(telefone = valor) }
+        _uiState.update { it.copy(telefone = Formatadores.somenteDigitos(valor).take(11)) }
     }
 
     fun atualizarEndereco(valor: String) {
@@ -114,7 +114,7 @@ class PerfilTapeceiroViewModel @Inject constructor(
                 PerfilTapeceiro(
                     id = 1,
                     nomeNegocio = nomeLimpo,
-                    telefone = estado.telefone.trim(),
+                    telefone = Formatadores.formatarTelefone(estado.telefone),
                     endereco = estado.endereco.trim(),
                     instagram = estado.instagram.trim(),
                     valorDiariaPadrao = diaria,

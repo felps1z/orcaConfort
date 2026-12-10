@@ -74,6 +74,41 @@ object Formatadores {
     /** Arredonda para 2 casas decimais evitando ruído de ponto flutuante. */
     fun arredondar2Casas(valor: Double): Double = round(valor * 100.0) / 100.0
 
+    /** Remove tudo que não for dígito numérico (`0..9`). */
+    fun somenteDigitos(texto: String): String = texto.filter(Char::isDigit)
+
+    /**
+     * Formata um número de telefone brasileiro no padrão `(XX)XXXXX-XXXX` (máximo 11 dígitos).
+     * Retorna vazio se não houver dígitos.
+     */
+    fun formatarTelefone(texto: String): String {
+        val digitos = somenteDigitos(texto).take(11)
+        if (digitos.isEmpty()) return ""
+        return buildString {
+            for (i in digitos.indices) {
+                if (i == 0) append('(')
+                if (i == 2) append(')')
+                if (i == 7) append('-')
+                append(digitos[i])
+            }
+        }
+    }
+
+    /**
+     * Formata uma entrada de data (somente dígitos ou já com barras) no padrão `dd/MM/yyyy`
+     * (máximo 8 dígitos).
+     */
+    fun formatarDataEntrada(texto: String): String {
+        val digitos = somenteDigitos(texto).take(8)
+        if (digitos.isEmpty()) return ""
+        return buildString {
+            for (i in digitos.indices) {
+                if (i == 2 || i == 4) append('/')
+                append(digitos[i])
+            }
+        }
+    }
+
     /** Formata um timestamp (ms) para `"dd/MM/yyyy"`. Retorna `"Não informada"` se nulo. */
     fun formatarData(timestampMillis: Long?): String {
         if (timestampMillis == null || timestampMillis <= 0L) return "Não informada"
@@ -81,18 +116,25 @@ object Formatadores {
         return formatter.format(Date(timestampMillis))
     }
 
+    /** Formata um timestamp (ms) para dígitos `"ddMMyyyy"`, pronto para o campo mascarado. */
+    fun formatarDataDigitos(timestampMillis: Long?): String {
+        if (timestampMillis == null || timestampMillis <= 0L) return ""
+        val formatter = SimpleDateFormat("ddMMyyyy", localePtBr)
+        return formatter.format(Date(timestampMillis))
+    }
+
     /**
-     * Converte uma data no formato `"dd/MM/yyyy"` para timestamp em milissegundos.
+     * Converte uma data no formato `"dd/MM/yyyy"` (ou `"ddMMyyyy"`) para timestamp em milissegundos.
      * Retorna `null` se o texto estiver vazio ou fora do formato esperado.
      */
     fun parseDataParaTimestamp(dataTexto: String): Long? {
-        val textoLimpo = dataTexto.trim()
-        if (textoLimpo.length != 10) return null
+        val textoFormatado = formatarDataEntrada(dataTexto)
+        if (textoFormatado.length != 10) return null
         return try {
             val formatter = SimpleDateFormat("dd/MM/yyyy", localePtBr).apply {
                 isLenient = false
             }
-            formatter.parse(textoLimpo)?.time
+            formatter.parse(textoFormatado)?.time
         } catch (_: Exception) {
             null
         }

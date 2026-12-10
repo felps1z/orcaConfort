@@ -31,7 +31,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -223,6 +223,50 @@ object AppIcons {
             close()
         }.build()
     }
+
+    val Search: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Search",
+            defaultWidth = 18.dp,
+            defaultHeight = 18.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).path(
+            stroke = SolidColor(TextMuted),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(11f, 19f)
+            curveTo(15.418f, 19f, 19f, 15.418f, 19f, 11f)
+            curveTo(19f, 6.582f, 15.418f, 3f, 11f, 3f)
+            curveTo(6.582f, 3f, 3f, 6.582f, 3f, 11f)
+            curveTo(3f, 15.418f, 6.582f, 19f, 11f, 19f)
+            close()
+            moveTo(21f, 21f)
+            lineTo(16.65f, 16.65f)
+        }.build()
+    }
+
+    val Close: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Close",
+            defaultWidth = 16.dp,
+            defaultHeight = 16.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).path(
+            stroke = SolidColor(TextMuted),
+            strokeLineWidth = 2.2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(18f, 6f)
+            lineTo(6f, 18f)
+            moveTo(6f, 6f)
+            lineTo(18f, 18f)
+        }.build()
+    }
 }
 
 @Composable
@@ -279,7 +323,8 @@ fun HomeTopHeader(
 fun ScreenTopBar(
     title: String,
     subtitle: String,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -290,7 +335,7 @@ fun ScreenTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
                 onClick = onBackClick,
@@ -304,7 +349,11 @@ fun ScreenTopBar(
                 )
             }
             Spacer(modifier = Modifier.width(4.dp))
-            Column(modifier = Modifier.padding(top = 2.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 2.dp),
+            ) {
                 Text(
                     text = title,
                     fontSize = 19.sp,
@@ -317,6 +366,10 @@ fun ScreenTopBar(
                     fontSize = 12.sp,
                     color = TextSecondary
                 )
+            }
+            if (trailingContent != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                trailingContent()
             }
         }
         HorizontalDivider(color = DividerLight, thickness = 1.dp)
@@ -402,6 +455,16 @@ fun StatusBadge(text: String) {
     }
 }
 
+private fun filtroPadraoParaTeclado(keyboardType: KeyboardType): ((String) -> String)? =
+    when (keyboardType) {
+        KeyboardType.Number,
+        KeyboardType.NumberPassword,
+        KeyboardType.Phone,
+        -> { texto -> texto.filter(Char::isDigit) }
+        KeyboardType.Decimal -> { texto -> texto.filter { it.isDigit() || it == ',' || it == '.' } }
+        else -> null
+    }
+
 @Composable
 fun OrcaTextField(
     label: String,
@@ -410,37 +473,45 @@ fun OrcaTextField(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     suffix: String? = null,
+    leadingIcon: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
     singleLine: Boolean = true,
     minHeight: Dp = 44.dp,
     keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    inputFilter: ((String) -> String)? = filtroPadraoParaTeclado(keyboardType),
     focusRequester: FocusRequester? = null,
     imeAction: ImeAction = ImeAction.Default,
-    onImeAction: (() -> Unit)? = null
+    onImeAction: (() -> Unit)? = null,
 ) {
-    // O texto exibido é sempre o valor externo (fonte da verdade), então a filtragem do
-    // ViewModel continua imediata. Só a seleção do cursor é local, para que ao focar um
-    // campo já preenchido o cursor fique no fim do texto (e não "atrás" do conteúdo).
-    var selecao by remember { mutableStateOf(TextRange(value.length)) }
-    var composicao by remember { mutableStateOf<TextRange?>(null) }
-    var ultimoTextoEmitido by remember { mutableStateOf(value) }
-
-    // Texto externo diferente do que o usuário acabou de digitar (troca de peça, recálculo,
-    // reset): reposiciona o cursor no fim.
-    LaunchedEffect(value) {
-        if (value != ultimoTextoEmitido) {
-            selecao = TextRange(value.length)
-            composicao = null
-            ultimoTextoEmitido = value
-        }
+    // Mantém um único TextFieldValue local para preservar a região de composição do IME
+    // (essencial para acentos e teclas mortas do teclado em português) sem reverter
+    // digitações rápidas quando o StateFlow do ViewModel ecoa o valor assincronamente.
+    var textFieldValue by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = value,
+                selection = TextRange(value.length),
+            ),
+        )
     }
+    var ultimoValorExterno by remember { mutableStateOf(value) }
+    val textosPendentes = remember { ArrayDeque<String>() }
 
-    val selecaoAtual = TextRange(
-        selecao.start.coerceIn(0, value.length),
-        selecao.end.coerceIn(0, value.length),
-    )
-    val composicaoAtual = composicao?.takeIf {
-        it.start in 0..value.length && it.end in 0..value.length
+    if (value != ultimoValorExterno) {
+        ultimoValorExterno = value
+        val indiceEco = textosPendentes.indexOf(value)
+        if (indiceEco >= 0) {
+            repeat(indiceEco + 1) { textosPendentes.removeFirst() }
+        } else {
+            textosPendentes.clear()
+            if (value != textFieldValue.text) {
+                textFieldValue = TextFieldValue(
+                    text = value,
+                    selection = TextRange(value.length),
+                )
+            }
+        }
     }
 
     Column(modifier = modifier) {
@@ -468,17 +539,36 @@ fun OrcaTextField(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                if (leadingIcon != null) {
+                    leadingIcon()
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 BasicTextField(
-                    value = TextFieldValue(
-                        text = value,
-                        selection = selecaoAtual,
-                        composition = composicaoAtual,
-                    ),
+                    value = textFieldValue,
                     onValueChange = { novo ->
-                        selecao = novo.selection
-                        composicao = novo.composition
-                        ultimoTextoEmitido = novo.text
-                        if (novo.text != value) onValueChange(novo.text)
+                        val textoFiltrado = inputFilter?.invoke(novo.text) ?: novo.text
+                        val mudouTexto = textoFiltrado != textFieldValue.text
+                        textFieldValue = if (textoFiltrado == novo.text) {
+                            novo
+                        } else {
+                            val novaPosicao = if (mudouTexto) {
+                                novo.selection.end.coerceIn(0, textoFiltrado.length)
+                            } else {
+                                textFieldValue.selection.end.coerceIn(0, textoFiltrado.length)
+                            }
+                            TextFieldValue(
+                                text = textoFiltrado,
+                                selection = TextRange(novaPosicao),
+                                composition = null,
+                            )
+                        }
+                        if (mudouTexto) {
+                            if (textosPendentes.size >= 24) {
+                                textosPendentes.removeFirst()
+                            }
+                            textosPendentes.addLast(textoFiltrado)
+                            onValueChange(textoFiltrado)
+                        }
                     },
                     singleLine = singleLine,
                     textStyle = TextStyle(
@@ -491,17 +581,19 @@ fun OrcaTextField(
                             onNext = { onImeAction() },
                             onDone = { onImeAction() },
                             onGo = { onImeAction() },
-                            onSend = { onImeAction() }
+                            onSend = { onImeAction() },
+                            onSearch = { onImeAction() }
                         )
                     } else {
                         KeyboardActions.Default
                     },
+                    visualTransformation = visualTransformation,
                     cursorBrush = SolidColor(PrimaryBlack),
                     modifier = Modifier
                         .weight(1f)
                         .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                     decorationBox = { innerTextField ->
-                        if (value.isEmpty() && placeholder.isNotEmpty()) {
+                        if (textFieldValue.text.isEmpty() && placeholder.isNotEmpty()) {
                             Text(
                                 text = placeholder,
                                 fontSize = 14.sp,

@@ -31,9 +31,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.orcaconfort.app.core.util.Formatadores
 import com.orcaconfort.app.ui.components.BottomActionButtons
 import com.orcaconfort.app.ui.components.OrcaTextField
 import com.orcaconfort.app.ui.components.ScreenTopBar
+import com.orcaconfort.app.ui.components.TelefoneVisualTransformation
 import com.orcaconfort.app.ui.theme.BackgroundGray
 import com.orcaconfort.app.ui.theme.BorderGray
 import com.orcaconfort.app.ui.theme.OrcaConfortTheme
@@ -139,8 +141,10 @@ fun PerfilTapeceiroScreenContent(
                             label = "Telefone / WhatsApp",
                             value = state.telefone,
                             onValueChange = onTelefoneChange,
-                            placeholder = "(00) 00000-0000",
+                            placeholder = "(00)00000-0000",
                             keyboardType = KeyboardType.Phone,
+                            visualTransformation = TelefoneVisualTransformation(),
+                            inputFilter = { Formatadores.somenteDigitos(it).take(11) },
                         )
 
                         OrcaTextField(
@@ -232,7 +236,7 @@ private fun PerfilTapeceiroScreenPreview() {
         PerfilTapeceiroScreenContent(
             state = PerfilTapeceiroUiState(
                 nomeNegocio = "Estofados Conforto",
-                telefone = "(11) 99876-5432",
+                telefone = "11998765432",
                 endereco = "Av. Brasil, 450 - Centro",
                 instagram = "@estofadosconforto",
                 valorDiariaPadrao = "200,00",
