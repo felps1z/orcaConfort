@@ -4,66 +4,115 @@ import com.orcaconfort.app.domain.model.CategoriaMaterial
 import com.orcaconfort.app.domain.model.ItemMaterialOrcamento
 import com.orcaconfort.app.domain.model.TipoServico
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MontarSubPassosMateriaisTest {
 
-    private fun item(chave: String) = ItemMaterialOrcamento(
-        categoria = CategoriaMaterial.TECIDO,
-        chaveMaterial = chave,
-        descricao = chave,
-        unidade = "un",
-        precoUnitarioSnapshot = 1.0,
-        quantidade = 1.0,
-        custoTotal = 1.0,
+    private fun itemUi(categoria: CategoriaMaterial, chave: String) = ItemMaterialUi(
+        item = ItemMaterialOrcamento(
+            categoria = categoria,
+            chaveMaterial = chave,
+            descricao = chave,
+            unidade = "un",
+            precoUnitarioSnapshot = 10.0,
+            quantidade = 1.0,
+            custoTotal = 10.0,
+        ),
+        quantidadeTexto = "1",
     )
 
-    private fun estado(
-        tipoServico: TipoServico,
-        qtdMateriais: Int,
-    ): OrcamentoUiState {
-        val materiais = (0 until qtdMateriais).map { ItemMaterialUi(item("m$it"), "1") }
-        return OrcamentoUiState(tipoServico = tipoServico, itensMateriais = materiais)
+    private val listaCompletaMateriais = listOf(
+        itemUi(CategoriaMaterial.TECIDO, "TECIDO"),
+        itemUi(CategoriaMaterial.FIBRA, "FIBRA"),
+        itemUi(CategoriaMaterial.ESPUMA, "ESPUMA_5CM"),
+        itemUi(CategoriaMaterial.PERCINTA, "PERCINTA"),
+        itemUi(CategoriaMaterial.MADEIRA, "MADEIRA"),
+        itemUi(CategoriaMaterial.FOLHA, "CHAPAS"),
+        itemUi(CategoriaMaterial.MOLA, "MOLAS"),
+        itemUi(CategoriaMaterial.PE, "PES"),
+    )
+
+    @Test
+    fun `em reforma o que sera substituido vem primeiro e filtra apenas materiais marcados`() {
+        val estadoReforma = OrcamentoUiState(
+            tipoServico = TipoServico.REFORMA,
+            substituirTecido = true,
+            substituirFibra = false,
+            substituirEspuma = true,
+            substituirPercinta = false,
+            substituirMadeira = false,
+            substituirChapas = false,
+            substituirMolas = false,
+            substituirPes = true,
+            itensMateriais = listaCompletaMateriais,
+        )
+
+        val subPassos = montarSubPassosMateriais(estadoReforma)
+
+        assertEquals(
+            listOf(
+                SubPassoMateriais.OQueSeraSubstituido,
+                SubPassoMateriais.QuantidadeMaterial(0), // TECIDO
+                SubPassoMateriais.QuantidadeMaterial(2), // ESPUMA
+                SubPassoMateriais.QuantidadeMaterial(7), // PES
+                SubPassoMateriais.DiasTrabalhados,
+                SubPassoMateriais.ValorDiaria,
+                SubPassoMateriais.Frete,
+                SubPassoMateriais.MargemMateriais,
+            ),
+            subPassos,
+        )
     }
 
     @Test
-    fun `um input por tela e materiais primeiro`() {
-        val subPassos = montarSubPassosMateriais(estado(TipoServico.SOFA_NOVO, 2))
-        assertEquals(SubPassoMateriais.QuantidadeMaterial(0), subPassos[0])
-        assertEquals(SubPassoMateriais.QuantidadeMaterial(1), subPassos[1])
+    fun `em reforma sem nenhum material marcado pergunta apenas checklist e servicos`() {
+        val estadoReforma = OrcamentoUiState(
+            tipoServico = TipoServico.REFORMA,
+            substituirTecido = false,
+            substituirFibra = false,
+            substituirEspuma = false,
+            substituirPercinta = false,
+            substituirMadeira = false,
+            substituirChapas = false,
+            substituirMolas = false,
+            substituirPes = false,
+            itensMateriais = listaCompletaMateriais,
+        )
+
+        val subPassos = montarSubPassosMateriais(estadoReforma)
+
+        assertEquals(
+            listOf(
+                SubPassoMateriais.OQueSeraSubstituido,
+                SubPassoMateriais.DiasTrabalhados,
+                SubPassoMateriais.ValorDiaria,
+                SubPassoMateriais.Frete,
+                SubPassoMateriais.MargemMateriais,
+            ),
+            subPassos,
+        )
+    }
+
+    @Test
+    fun `em sofa novo pula o checklist e pergunta sobre todos os materiais`() {
+        val estadoSofaNovo = OrcamentoUiState(
+            tipoServico = TipoServico.SOFA_NOVO,
+            substituirTecido = false,
+            substituirEspuma = false,
+            itensMateriais = listaCompletaMateriais,
+        )
+
+        val subPassos = montarSubPassosMateriais(estadoSofaNovo)
+
+        assertFalse(subPassos.contains(SubPassoMateriais.OQueSeraSubstituido))
+        assertEquals(SubPassoMateriais.QuantidadeMaterial(0), subPassos.first())
+        val materiaisPerguntados = subPassos.filterIsInstance<SubPassoMateriais.QuantidadeMaterial>()
+        assertEquals(listaCompletaMateriais.size, materiaisPerguntados.size)
         assertTrue(subPassos.contains(SubPassoMateriais.DiasTrabalhados))
         assertTrue(subPassos.contains(SubPassoMateriais.ValorDiaria))
         assertTrue(subPassos.contains(SubPassoMateriais.Frete))
-    }
-
-    @Test
-    fun `margem de materiais fica no penultimo em reforma`() {
-        val subPassos = montarSubPassosMateriais(estado(TipoServico.REFORMA, 3))
-        val penultimo = subPassos[subPassos.lastIndex - 1]
-        assertEquals(SubPassoMateriais.MargemMateriais, penultimo)
-    }
-
-    @Test
-    fun `o que sera substituido fica como ultimo em reforma`() {
-        val subPassos = montarSubPassosMateriais(estado(TipoServico.REFORMA, 3))
-        assertEquals(SubPassoMateriais.OQueSeraSubstituido, subPassos.last())
-        // e a margem imediatamente antes dele
-        assertEquals(SubPassoMateriais.MargemMateriais, subPassos[subPassos.lastIndex - 1])
-    }
-
-    @Test
-    fun `o que sera substituido so aparece se for reforma`() {
-        val reforma = montarSubPassosMateriais(estado(TipoServico.REFORMA, 1))
-        val sofaNovo = montarSubPassosMateriais(estado(TipoServico.SOFA_NOVO, 1))
-        assertTrue(reforma.contains(SubPassoMateriais.OQueSeraSubstituido))
-        assertTrue(!sofaNovo.contains(SubPassoMateriais.OQueSeraSubstituido))
-    }
-
-    @Test
-    fun `em sofa novo sem substituido a margem e o ultimo sub-passo`() {
-        val subPassos = montarSubPassosMateriais(estado(TipoServico.SOFA_NOVO, 2))
-        // sem substituído, não há sub-passo depois da margem
         assertEquals(SubPassoMateriais.MargemMateriais, subPassos.last())
     }
 }

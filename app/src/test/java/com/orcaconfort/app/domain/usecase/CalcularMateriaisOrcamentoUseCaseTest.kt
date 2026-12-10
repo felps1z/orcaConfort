@@ -94,7 +94,7 @@ class CalcularMateriaisOrcamentoUseCaseTest {
     }
 
     @Test
-    fun `reforma retratil 220cm com espuma percinta e madeira calcula fibra proporcional`() {
+    fun `reforma retratil 220cm com fibra espuma percinta e madeira calcula itens marcados`() {
         val sofa = EspecificacoesSofa(
             modelo = ModeloSofa.RETRATIL,
             numeroPecas = 1,
@@ -110,11 +110,14 @@ class CalcularMateriaisOrcamentoUseCaseTest {
             tipoServico = TipoServico.REFORMA,
             sofa = sofa,
             checklistReforma = ChecklistReforma(
+                substituirTecido = true,
+                substituirFibra = true,
                 substituirMadeira = true,
                 substituirEspuma = true,
                 substituirPercinta = true,
                 substituirMolas = false,
                 substituirChapas = false,
+                substituirPes = false,
             ),
             catalogo = catalogoPadrao,
         ).associateBy { it.chaveMaterial }
@@ -127,6 +130,36 @@ class CalcularMateriaisOrcamentoUseCaseTest {
         assertEquals(8.0, itens.getValue(RegrasCalculoConfig.CHAVE_MADEIRA).quantidade, 0.001) // ceil(2.2 / 0.30)
         assertEquals(0.0, itens.getValue(RegrasCalculoConfig.CHAVE_CHAPAS).quantidade, 0.001)
         assertEquals(0.0, itens.getValue(RegrasCalculoConfig.CHAVE_MOLAS).quantidade, 0.001)
+        assertEquals(0.0, itens.getValue(RegrasCalculoConfig.CHAVE_PES).quantidade, 0.001)
+    }
+
+    @Test
+    fun `reforma apenas com troca de pes zera tecido e fibra e calcula pes`() {
+        val sofa = EspecificacoesSofa(
+            modelo = ModeloSofa.FIXO,
+            numeroPecas = 1,
+            pecas = listOf(DimensaoPeca(1, larguraCm = 200.0, profundidadeCm = 90.0, alturaCm = 85.0)),
+            possuiAlmofadas = true,
+            qtdAlmofadas = 4,
+            nomeTecidoSelecionado = "Linho",
+            precoTecidoSelecionado = 45.0,
+            corTecido = "Cinza",
+        )
+
+        val itens = useCase(
+            tipoServico = TipoServico.REFORMA,
+            sofa = sofa,
+            checklistReforma = ChecklistReforma(
+                substituirTecido = false,
+                substituirFibra = false,
+                substituirPes = true,
+            ),
+            catalogo = catalogoPadrao,
+        ).associateBy { it.chaveMaterial }
+
+        assertEquals(0.0, itens.getValue(RegrasCalculoConfig.CHAVE_TECIDO).quantidade, 0.001)
+        assertEquals(0.0, itens.getValue(RegrasCalculoConfig.CHAVE_FIBRA).quantidade, 0.001)
+        assertEquals(6.0, itens.getValue(RegrasCalculoConfig.CHAVE_PES).quantidade, 0.001) // Fixo > 1.80m -> 6 pés
     }
 
     @Test

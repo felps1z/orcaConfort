@@ -52,7 +52,7 @@ class CalcularResumoFinanceiroUseCaseTest {
     }
 
     @Test
-    fun `sobrescrita manual menor calcula ajuste comercial negativo`() {
+    fun `arredondamento abaixo do sugerido calcula desconto em reais e porcentagem`() {
         val resumo = useCase(
             itens = itensExemplo,
             margemExtrasPercentual = 10.0,
@@ -62,13 +62,18 @@ class CalcularResumoFinanceiroUseCaseTest {
             valorSobrescritoManual = 1400.0,
         )
 
+        // Total = 1437.20 -> Desconto = 37.20 -> (37.20 / 1437.20) * 100 = 2.59%
         assertEquals(1437.20, resumo.totalCalculado, 0.001)
         assertEquals(1400.0, resumo.valorFinalSalvo, 0.001)
         assertEquals(-37.20, resumo.ajusteComercial!!, 0.001)
+        assertEquals(37.20, resumo.descontoArredondamentoValor, 0.001)
+        assertEquals(2.59, resumo.descontoArredondamentoPercentual, 0.001)
+        assertEquals(0.0, resumo.acrescimoMateriaisExtras, 0.001)
+        assertEquals(65.20, resumo.valorMateriaisExtrasEfetivo, 0.001)
     }
 
     @Test
-    fun `desconto total zera o valor final`() {
+    fun `desconto total zera o valor final e aplica 100 por cento de desconto`() {
         val resumo = useCase(
             itens = itensExemplo,
             margemExtrasPercentual = 10.0,
@@ -81,10 +86,12 @@ class CalcularResumoFinanceiroUseCaseTest {
         assertEquals(1437.20, resumo.totalCalculado, 0.001)
         assertEquals(0.0, resumo.valorFinalSalvo, 0.001)
         assertEquals(-1437.20, resumo.ajusteComercial!!, 0.001)
+        assertEquals(1437.20, resumo.descontoArredondamentoValor, 0.001)
+        assertEquals(100.0, resumo.descontoArredondamentoPercentual, 0.001)
     }
 
     @Test
-    fun `sobrescrita manual maior calcula ajuste comercial positivo`() {
+    fun `arredondamento acima do sugerido soma diferenca diretamente em materiais extras`() {
         val resumo = useCase(
             itens = itensExemplo,
             margemExtrasPercentual = 10.0,
@@ -94,9 +101,14 @@ class CalcularResumoFinanceiroUseCaseTest {
             valorSobrescritoManual = 1250.0,
         )
 
-        // Subtotal 652 + Margem 65.2 + MO 400 + Frete 80 = 1197.20 -> Ajuste = +52.80
+        // Subtotal 652 + Margem 65.2 + MO 400 + Frete 80 = 1197.20 -> Acréscimo = +52.80
+        // Materiais extras efetivo = 65.20 + 52.80 = 118.00
         assertEquals(1197.20, resumo.totalCalculado, 0.001)
         assertEquals(1250.0, resumo.valorFinalSalvo, 0.001)
         assertEquals(52.80, resumo.ajusteComercial!!, 0.001)
+        assertEquals(0.0, resumo.descontoArredondamentoValor, 0.001)
+        assertEquals(0.0, resumo.descontoArredondamentoPercentual, 0.001)
+        assertEquals(52.80, resumo.acrescimoMateriaisExtras, 0.001)
+        assertEquals(118.00, resumo.valorMateriaisExtrasEfetivo, 0.001)
     }
 }
