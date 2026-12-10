@@ -1,5 +1,8 @@
 package com.orcaconfort.app.domain.model
 
+import com.orcaconfort.app.core.util.Formatadores
+import kotlin.math.abs
+
 /**
  * Bloco da Etapa 1: Dados cadastrais do cliente e entrega.
  * Para incluir novos campos no futuro (ex.: endereço, CPF), basta estender esta classe.
@@ -48,14 +51,20 @@ data class EspecificacoesSofa(
 }
 
 /**
- * Bloco da Etapa 3: Checklist condicional exibido somente quando `tipoServico == TipoServico.REFORMA`.
+ * Checklist condicional exibido no início da Etapa 4 somente quando `tipoServico == TipoServico.REFORMA`.
+ *
+ * Contempla todos os grupos de materiais do orçamento para definir quais itens entram no cálculo
+ * e terão suas quantidades perguntadas ao tapeceiro.
  */
 data class ChecklistReforma(
-    val substituirMadeira: Boolean = false,
+    val substituirTecido: Boolean = true,
+    val substituirFibra: Boolean = false,
     val substituirEspuma: Boolean = false,
-    val substituirMolas: Boolean = false,
     val substituirPercinta: Boolean = false,
+    val substituirMadeira: Boolean = false,
     val substituirChapas: Boolean = false,
+    val substituirMolas: Boolean = false,
+    val substituirPes: Boolean = false,
 )
 
 /**
@@ -78,6 +87,10 @@ data class ItemMaterialOrcamento(
 
 /**
  * Bloco financeiro consolidado das Etapas 4 e 5 (Seção 3 da especificação).
+ *
+ * Regras de arredondamento (Etapa 5 — "Arredondar?"):
+ * - Valor abaixo do sugerido ([totalCalculado]): aplicado como desconto em porcentagem do valor total.
+ * - Valor acima do sugerido ([totalCalculado]): diferença aplicada diretamente em materiais extras.
  */
 data class ResumoFinanceiro(
     val subtotalMateriais: Double = 0.0,
@@ -92,15 +105,35 @@ data class ResumoFinanceiro(
     val valorFinalSalvo: Double = 0.0,
 ) {
     /**
-     * Ajuste comercial dinâmico (`valorSobrescritoManual - totalCalculado`).
-     * Retorna `null` quando não há sobrescrita manual ou a diferença é zero.
+     * Diferença entre o valor arredondado manualmente e o total sugerido (`valorSobrescritoManual - totalCalculado`).
+     * Retorna `null` quando não há arredondamento manual ou a diferença é zero.
      */
     val ajusteComercial: Double?
         get() {
             val manual = valorSobrescritoManual ?: return null
-            val diferenca = manual - totalCalculado
-            return if (kotlin.math.abs(diferenca) < 0.005) null else diferenca
+            val diferenca = Formatadores.arredondar2Casas(manual - totalCalculado)
+            return if (abs(diferenca) < 0.005) null else diferenca
         }
+
+    /** Valor do desconto em reais (positivo) quando o valor arredondado fica abaixo do sugerido. */
+    val descontoArredondamentoValor: Double
+        get() = ajusteComercial?.takeIf { it < 0.0 }?.let { Formatadores.arredondar2Casas(-it) } ?: 0.0
+
+    /** Percentual de desconto sobre o total sugerido quando arredondado para baixo. */
+    val descontoArredondamentoPercentual: Double
+        get() {
+            val desconto = descontoArredondamentoValor
+            if (desconto <= 0.0 || totalCalculado <= 0.0) return 0.0
+            return Formatadores.arredondar2Casas((desconto / totalCalculado) * 100.0)
+        }
+
+    /** Valor positivo acrescido diretamente aos materiais extras quando arredondado para cima. */
+    val acrescimoMateriaisExtras: Double
+        get() = ajusteComercial?.takeIf { it > 0.0 } ?: 0.0
+
+    /** Valor final de materiais extras (reserva padrão + eventual arredondamento para cima). */
+    val valorMateriaisExtrasEfetivo: Double
+        get() = Formatadores.arredondar2Casas(valorMargemExtras + acrescimoMateriaisExtras)
 }
 
 /**

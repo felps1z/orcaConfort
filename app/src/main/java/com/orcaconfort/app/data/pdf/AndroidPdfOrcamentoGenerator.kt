@@ -448,23 +448,24 @@ class AndroidPdfOrcamentoGenerator @Inject constructor(
             .sumOf { it.custoTotal }
 
         val fin = orcamento.financeiro
-        // A margem de materiais extras (cola, grampos, linhas, zíperes) compõe "Estrutura / Materiais Adicionais".
-        val custoEstruturaEAdicionais = Formatadores.arredondar2Casas(custoEstruturaBase + fin.valorMargemExtras)
-        val ajuste = fin.ajusteComercial
+        val descontoValor = fin.descontoArredondamentoValor
+        val descontoPercentual = fin.descontoArredondamentoPercentual
 
+        // Regras de arredondamento no PDF:
+        // - Acima do sugerido: a diferença é somada diretamente em "Materiais Extras*".
+        // - Abaixo do sugerido: exibido como "Desconto (X%)" sobre o valor total.
         val linhas = buildList {
             add("Total em Tecido" to Formatadores.formatarMoeda(custoTecido))
             add("Total em Espuma / Enchimento" to Formatadores.formatarMoeda(custoEspumaEnchimento))
-            add("Total em Estrutura / Materiais Adicionais*" to Formatadores.formatarMoeda(custoEstruturaEAdicionais))
+            add("Total em Estrutura" to Formatadores.formatarMoeda(custoEstruturaBase))
+            add("Materiais Extras*" to Formatadores.formatarMoeda(fin.valorMateriaisExtrasEfetivo))
             add("Custo de Mão de Obra" to Formatadores.formatarMoeda(fin.totalMaoDeObra))
             add("Frete" to Formatadores.formatarMoeda(fin.custoFrete))
-            if (ajuste != null) {
-                val textoAjuste = if (ajuste > 0.0) {
-                    "+ ${Formatadores.formatarMoeda(ajuste)}"
-                } else {
-                    Formatadores.formatarMoeda(ajuste)
-                }
-                add("Ajuste comercial" to textoAjuste)
+            if (descontoValor > 0.0) {
+                add(
+                    "Desconto (${Formatadores.formatarQuantidade(descontoPercentual)}%)" to
+                        "- ${Formatadores.formatarMoeda(descontoValor)}",
+                )
             }
         }
 
@@ -495,7 +496,7 @@ class AndroidPdfOrcamentoGenerator @Inject constructor(
 
         val notaInsumos = criarTextPaint(8f, COLOR_TEXT_SECONDARY, bold = false)
         writer.canvas.drawText(
-            "*Inclui estrutura e insumos adicionais necessários ao acabamento (cola, grampos, linhas e aviamentos).",
+            "*Insumos adicionais necessários ao acabamento (cola, grampos, linhas, zíperes e aviamentos).",
             MARGIN_X,
             writer.cursorY,
             notaInsumos,
@@ -519,8 +520,8 @@ class AndroidPdfOrcamentoGenerator @Inject constructor(
             topoTotal + 47f,
             valorTotalPaint,
         )
-        val legendaFinal = if (ajuste != null) {
-            "Valor final com ajuste comercial aplicado."
+        val legendaFinal = if (descontoValor > 0.0) {
+            "Valor final com desconto de ${Formatadores.formatarQuantidade(descontoPercentual)}% aplicado."
         } else {
             "Valor final sujeito à confirmação de disponibilidade de agenda."
         }

@@ -91,11 +91,14 @@ fun Orcamento.toQuoteEntity(): QuoteEntity = QuoteEntity(
         heightCm = sofa.alturaPrincipalCm,
     ),
     reformChecklist = ReformChecklist(
+        replaceFabric = checklistReforma.substituirTecido,
+        replaceFiber = checklistReforma.substituirFibra,
         replaceWood = checklistReforma.substituirMadeira,
         replaceFoam = checklistReforma.substituirEspuma,
         replaceSprings = checklistReforma.substituirMolas,
         replaceWebbing = checklistReforma.substituirPercinta,
         replaceSheets = checklistReforma.substituirChapas,
+        replaceFeet = checklistReforma.substituirPes,
     ),
     financials = FinancialData(
         materialsSubtotal = financeiro.subtotalMateriais,
@@ -152,11 +155,14 @@ private fun SofaSpecifications.toDomain(pecas: List<DimensaoPeca>): Especificaco
     )
 
 private fun ReformChecklist.toDomain(): ChecklistReforma = ChecklistReforma(
+    substituirTecido = replaceFabric,
+    substituirFibra = replaceFiber,
     substituirMadeira = replaceWood,
     substituirEspuma = replaceFoam,
     substituirMolas = replaceSprings,
     substituirPercinta = replaceWebbing,
     substituirChapas = replaceSheets,
+    substituirPes = replaceFeet,
 )
 
 private fun FinancialData.toDomain(): ResumoFinanceiro = ResumoFinanceiro(

@@ -32,12 +32,17 @@ class CalcularMateriaisOrcamentoUseCase @Inject constructor() {
         val larguraTotalM = sofa.larguraTotalMetros.coerceAtLeast(0.0)
         val isSofaNovo = tipoServico == TipoServico.SOFA_NOVO
 
-        // 2.1 Tecido (sempre entra no orçamento)
-        val qtdTecido = calcularTecidoMetros(
-            larguraTotalM = larguraTotalM,
-            modelo = sofa.modelo,
-            possuiAlmofadas = sofa.possuiAlmofadas,
-        )
+        // 2.1 Tecido (automático em Sofá Novo; condicional ao checklist na Reforma)
+        val incluirTecido = isSofaNovo || checklistReforma.substituirTecido
+        val qtdTecido = if (incluirTecido) {
+            calcularTecidoMetros(
+                larguraTotalM = larguraTotalM,
+                modelo = sofa.modelo,
+                possuiAlmofadas = sofa.possuiAlmofadas,
+            )
+        } else {
+            0.0
+        }
         val precoTecido = if (sofa.precoTecidoSelecionado > 0.0) {
             sofa.precoTecidoSelecionado
         } else {
@@ -47,13 +52,18 @@ class CalcularMateriaisOrcamentoUseCase @Inject constructor() {
         val nomeTecido = sofa.nomeTecidoSelecionado.ifBlank { "Tecido" }
         val sufixoCor = if (sofa.corTecido.isNotBlank()) " / Cor: ${sofa.corTecido}" else ""
 
-        // 2.2 Fibra Siliconada
-        val qtdFibra = calcularFibraKg(
-            larguraTotalM = larguraTotalM,
-            modelo = sofa.modelo,
-            possuiAlmofadas = sofa.possuiAlmofadas,
-            qtdAlmofadas = sofa.qtdAlmofadas,
-        )
+        // 2.2 Fibra Siliconada (automática em Sofá Novo; condicional ao checklist na Reforma)
+        val incluirFibra = isSofaNovo || checklistReforma.substituirFibra
+        val qtdFibra = if (incluirFibra) {
+            calcularFibraKg(
+                larguraTotalM = larguraTotalM,
+                modelo = sofa.modelo,
+                possuiAlmofadas = sofa.possuiAlmofadas,
+                qtdAlmofadas = sofa.qtdAlmofadas,
+            )
+        } else {
+            0.0
+        }
 
         // 2.3 Espumas (automáticas em Sofá Novo; condicionais ao checkbox na Reforma)
         val incluirEspuma = isSofaNovo || checklistReforma.substituirEspuma
@@ -105,8 +115,9 @@ class CalcularMateriaisOrcamentoUseCase @Inject constructor() {
             0.0
         }
 
-        // 2.6 Pés (obrigatório em Sofá Novo; calculado por peça para respeitar múltiplos módulos)
-        val qtdPes = if (isSofaNovo) calcularPesUnidades(sofa) else 0.0
+        // 2.6 Pés (automático em Sofá Novo; condicional ao checklist na Reforma)
+        val incluirPes = isSofaNovo || checklistReforma.substituirPes
+        val qtdPes = if (incluirPes) calcularPesUnidades(sofa) else 0.0
 
         return listOf(
             criarItem(

@@ -209,20 +209,38 @@ class DetalhesOrcamentoViewModel @Inject constructor(
             .sumOf { it.custoTotal }
 
         val fin = orcamento.financeiro
-        val ajuste = fin.ajusteComercial
-        val linhaAjuste = ajuste?.let { valorAjuste ->
-            val valorTexto = if (valorAjuste > 0.0) {
-                "+ ${Formatadores.formatarMoeda(valorAjuste)}"
-            } else {
-                Formatadores.formatarMoeda(valorAjuste)
-            }
-            LinhaFinanceiraUi("Ajuste comercial", valorTexto)
+        val descontoValor = fin.descontoArredondamentoValor
+        val descontoPercentual = fin.descontoArredondamentoPercentual
+        val acrescimoExtras = fin.acrescimoMateriaisExtras
+
+        val labelMateriaisExtras = if (acrescimoExtras > 0.0) {
+            "Materiais extras (com arredondamento)"
+        } else {
+            "Materiais extras • ${Formatadores.formatarQuantidade(fin.margemExtrasPercentual)}%"
         }
 
-        val legendaFinal = if (linhaAjuste != null) {
-            "Valor final com ajuste comercial aplicado"
+        val linhaDesconto = if (descontoValor > 0.0) {
+            LinhaFinanceiraUi(
+                label = "Desconto (${Formatadores.formatarQuantidade(descontoPercentual)}%)",
+                valor = "- ${Formatadores.formatarMoeda(descontoValor)}",
+            )
         } else {
-            "Valor final conforme cálculo dos materiais e serviços"
+            null
+        }
+
+        val valorTotalExibidoAntesDesconto = if (acrescimoExtras > 0.0) {
+            fin.valorFinalSalvo
+        } else {
+            fin.totalCalculado
+        }
+
+        val legendaFinal = when {
+            descontoValor > 0.0 ->
+                "Valor final com desconto de ${Formatadores.formatarQuantidade(descontoPercentual)}% aplicado"
+            acrescimoExtras > 0.0 ->
+                "Valor arredondado com diferença aplicada em materiais extras"
+            else ->
+                "Valor final conforme cálculo dos materiais e serviços"
         }
 
         return DetalhesOrcamentoUiState(
@@ -251,8 +269,8 @@ class DetalhesOrcamentoViewModel @Inject constructor(
             ),
             itensCustosServicos = listOf(
                 LinhaFinanceiraUi(
-                    "Reserva para extras • ${Formatadores.formatarQuantidade(fin.margemExtrasPercentual)}%",
-                    Formatadores.formatarMoeda(fin.valorMargemExtras),
+                    labelMateriaisExtras,
+                    Formatadores.formatarMoeda(fin.valorMateriaisExtrasEfetivo),
                 ),
                 LinhaFinanceiraUi(
                     "Mão de obra • ${Formatadores.formatarQuantidade(fin.diasTrabalhados)} × ${Formatadores.formatarMoeda(fin.valorDiaria)}",
@@ -265,9 +283,9 @@ class DetalhesOrcamentoViewModel @Inject constructor(
             ),
             totalCalculado = LinhaFinanceiraUi(
                 "Total calculado",
-                Formatadores.formatarMoeda(fin.totalCalculado),
+                Formatadores.formatarMoeda(valorTotalExibidoAntesDesconto),
             ),
-            ajusteComercial = linhaAjuste,
+            ajusteComercial = linhaDesconto,
             notaFinanceira = null,
             valorTotalFinal = Formatadores.formatarMoeda(fin.valorFinalSalvo),
             legendaValorFinal = legendaFinal,

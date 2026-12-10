@@ -75,8 +75,12 @@ data class SofaSpecifications(
     val heightCm: Double = 0.0,
 )
 
-/** Bloco Etapa 3: Checklist condicional de substituição (somente para `REFORMA`). */
+/** Bloco Etapa 4: Checklist condicional de substituição (somente para `REFORMA`). */
 data class ReformChecklist(
+    @ColumnInfo(defaultValue = "1")
+    val replaceFabric: Boolean = true,
+    @ColumnInfo(defaultValue = "0")
+    val replaceFiber: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val replaceWood: Boolean = false,
     @ColumnInfo(defaultValue = "0")
@@ -87,6 +91,8 @@ data class ReformChecklist(
     val replaceWebbing: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val replaceSheets: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val replaceFeet: Boolean = false,
 )
 
 /** Bloco Etapas 4 e 5: Composição financeira e sobrescrita manual. */

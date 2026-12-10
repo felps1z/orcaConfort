@@ -31,9 +31,9 @@ object DatabaseModule {
             OrcaConfortDatabase::class.java,
             OrcaConfortDatabase.DATABASE_NAME,
         )
+            .addMigrations(OrcaConfortDatabase.MIGRATION_1_2)
             .addCallback(DatabaseSeedCallback())
-            // Conforme guia da Seção 6.1: facilita ajustes de esquema durante o desenvolvimento.
-            // Ao lançar em produção no aparelho do cliente, substituir por AutoMigration/Migration.
+            // Fallback de segurança para eventuais versões incompatíveis em desenvolvimento.
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
 
