@@ -65,11 +65,14 @@ data class ItemMaterialUi(
 /**
  * Sub-passo automático da Etapa 4 (um input por tela).
  *
- * A ordem é montada dinamicamente: primeiro cada material calculado, depois mão de obra e frete,
- * com [MargemMateriais] como penúltimo sub-passo e [OQueSeraSubstituido] como último
- * (este último somente em reformas).
+ * Em reformas ([TipoServico.REFORMA]), [OQueSeraSubstituido] aparece PRIMEIRO e define
+ * quais materiais serão perguntados nos sub-passos [QuantidadeMaterial].
+ * Em fabricação nova ([TipoServico.SOFA_NOVO]), todos os materiais são perguntados diretamente.
  */
 sealed interface SubPassoMateriais {
+    /** O que será substituído (reforma) — primeiro sub-passo da Etapa 4. */
+    data object OQueSeraSubstituido : SubPassoMateriais
+
     /** Quantidade editável de um material da lista. */
     data class QuantidadeMaterial(val indiceMaterial: Int) : SubPassoMateriais
 
@@ -82,11 +85,8 @@ sealed interface SubPassoMateriais {
     /** Frete em R$. */
     data object Frete : SubPassoMateriais
 
-    /** Margem de materiais extras (%) — penúltimo sub-passo da Etapa 4. */
+    /** Margem de materiais extras (%) — último sub-passo da Etapa 4. */
     data object MargemMateriais : SubPassoMateriais
-
-    /** O que será substituído (reforma) — último sub-passo da Etapa 4. */
-    data object OQueSeraSubstituido : SubPassoMateriais
 }
 
 data class OrcamentoUiState(
@@ -102,7 +102,7 @@ data class OrcamentoUiState(
     /** Índice do sub-passo atual da Etapa 4 (ver [SubPassoMateriais]). */
     val subPassoMateriais: Int = 0,
 
-    // Passo 1 - Dados do cliente
+    // Passo 1 - Dados do cliente (telefone e data armazenados apenas como dígitos para máscara visual)
     val nomeCliente: String = "",
     val telefone: String = "",
     val dataEntrega: String = "",
@@ -121,12 +121,15 @@ data class OrcamentoUiState(
     // Passo 3 - Peças (medidas individuais de cada peça)
     val dimensoesPecas: List<DimensaoPecaUi> = listOf(DimensaoPecaUi()),
 
-    // Passo 4 - O que será substituído (reforma; último sub-passo da Etapa 4)
-    val substituirMadeira: Boolean = false,
+    // Passo 4 - O que será substituído (reforma; primeiro sub-passo da Etapa 4 com todos os materiais)
+    val substituirTecido: Boolean = true,
+    val substituirFibra: Boolean = false,
     val substituirEspuma: Boolean = false,
-    val substituirMolas: Boolean = false,
     val substituirPercinta: Boolean = false,
+    val substituirMadeira: Boolean = false,
     val substituirChapas: Boolean = false,
+    val substituirMolas: Boolean = false,
+    val substituirPes: Boolean = false,
 
     // Passo 4 - Materiais e mão de obra (calculados dinamicamente + edição aberta RN04)
     val itensMateriais: List<ItemMaterialUi> = emptyList(),
@@ -135,8 +138,8 @@ data class OrcamentoUiState(
     val valorDiaria: String = "200,00",
     val valorFrete: String = "0,00",
 
-    // Passo 5 - Resumo financeiro e desconto em reais sobre o valor total
-    val descontoReais: String = "",
+    // Passo 5 - Resumo financeiro e arredondamento opcional sobre o valor sugerido
+    val valorArredondado: String = "",
     val resumoFinanceiro: ResumoFinanceiro = ResumoFinanceiro(),
 
     // Estado de persistência, geração de PDF e mensagens de validação
@@ -146,10 +149,23 @@ data class OrcamentoUiState(
 ) {
     val modoEdicao: Boolean
         get() = orcamentoId > 0L
+
+    /**
+     * Indica se há preenchimento ou edição em andamento que exige confirmação antes de
+     * descartar e voltar para a tela inicial.
+     */
+    val possuiAlteracoesOuProgresso: Boolean
+        get() = modoEdicao ||
+            passoAtual > 1 ||
+            nomeCliente.isNotBlank() ||
+            telefone.isNotBlank() ||
+            dataEntrega.isNotBlank() ||
+            observacoes.isNotBlank() ||
+            tipoServico != TipoServico.REFORMA
 }
 
 /**
- * Assinatura imutável das entradas das Etapas 1 a 3.
+ * Assinatura imutável das entradas das Etapas 1 a 3 e do checklist de reforma.
  *
  * Evita recalcular (e perder edições manuais da Etapa 4) quando o usuário apenas navega
  * entre as etapas 4 e 5 ou abre um orçamento salvo em modo edição sem alterar especificações.
@@ -289,12 +305,8 @@ class OrcamentoViewModel @Inject constructor(
                 status = orcamento.status,
                 numeroOrcamento = Formatadores.formatarCodigoOrcamento(orcamento.id),
                 nomeCliente = orcamento.cliente.nome,
-                telefone = orcamento.cliente.telefone,
-                dataEntrega = if (orcamento.cliente.dataEntregaTimestamp != null) {
-                    Formatadores.formatarData(orcamento.cliente.dataEntregaTimestamp)
-                } else {
-                    ""
-                },
+                telefone = Formatadores.somenteDigitos(orcamento.cliente.telefone).take(11),
+                dataEntrega = Formatadores.formatarDataDigitos(orcamento.cliente.dataEntregaTimestamp),
                 observacoes = orcamento.cliente.observacoes,
                 tipoServico = orcamento.tipoServico,
                 modeloSofa = orcamento.sofa.modelo,
@@ -308,23 +320,21 @@ class OrcamentoViewModel @Inject constructor(
                 tecidoSelecionado = tecidoSalvo ?: _uiState.value.tecidosDisponiveis.firstOrNull(),
                 corSelecionada = orcamento.sofa.corTecido.ifBlank { "Cinza" },
                 dimensoesPecas = pecasUi,
-                substituirMadeira = orcamento.checklistReforma.substituirMadeira,
+                substituirTecido = orcamento.checklistReforma.substituirTecido,
+                substituirFibra = orcamento.checklistReforma.substituirFibra,
                 substituirEspuma = orcamento.checklistReforma.substituirEspuma,
-                substituirMolas = orcamento.checklistReforma.substituirMolas,
                 substituirPercinta = orcamento.checklistReforma.substituirPercinta,
+                substituirMadeira = orcamento.checklistReforma.substituirMadeira,
                 substituirChapas = orcamento.checklistReforma.substituirChapas,
+                substituirMolas = orcamento.checklistReforma.substituirMolas,
+                substituirPes = orcamento.checklistReforma.substituirPes,
                 itensMateriais = itensUi,
                 margemMateriaisExtras = Formatadores.formatarQuantidade(orcamento.financeiro.margemExtrasPercentual),
                 diasTrabalhados = Formatadores.formatarQuantidade(orcamento.financeiro.diasTrabalhados),
                 valorDiaria = Formatadores.formatarValorSemSimbolo(orcamento.financeiro.valorDiaria),
                 valorFrete = Formatadores.formatarValorSemSimbolo(orcamento.financeiro.custoFrete),
-                // Reconstitui o desconto a partir do valor final salvo (total - override).
-                descontoReais = orcamento.financeiro.valorSobrescritoManual
-                    ?.let { manual ->
-                        (orcamento.financeiro.totalCalculado - manual)
-                            .takeIf { it > 0.005 }
-                            ?.let { Formatadores.formatarValorSemSimbolo(it) }
-                    }
+                valorArredondado = orcamento.financeiro.valorSobrescritoManual
+                    ?.let { Formatadores.formatarValorSemSimbolo(it) }
                     .orEmpty(),
                 resumoFinanceiro = orcamento.financeiro,
             )
@@ -423,9 +433,6 @@ class OrcamentoViewModel @Inject constructor(
 
     /**
      * Monta a sequência de sub-passos automáticos da Etapa 4, um input por tela.
-     *
-     * Ordem: quantidade de cada material, dias trabalhados, valor da diária, frete,
-     * **margem de materiais (penúltimo)** e **o que será substituído (último, somente reforma)**.
      */
     fun subPassosMateriais(estado: OrcamentoUiState = _uiState.value): List<SubPassoMateriais> =
         montarSubPassosMateriais(estado)
@@ -441,11 +448,13 @@ class OrcamentoViewModel @Inject constructor(
         observacoes: String = _uiState.value.observacoes,
         tipoServico: TipoServico = _uiState.value.tipoServico,
     ) {
+        val telefoneDigitos = Formatadores.somenteDigitos(telefone).take(11)
+        val dataDigitos = Formatadores.somenteDigitos(dataEntrega).take(8)
         _uiState.update {
             it.copy(
                 nomeCliente = nome,
-                telefone = telefone,
-                dataEntrega = dataEntrega,
+                telefone = telefoneDigitos,
+                dataEntrega = dataDigitos,
                 observacoes = observacoes,
                 tipoServico = tipoServico,
             )
@@ -514,22 +523,28 @@ class OrcamentoViewModel @Inject constructor(
     }
 
     fun atualizarItensSubstituidos(
-        madeira: Boolean = _uiState.value.substituirMadeira,
+        tecido: Boolean = _uiState.value.substituirTecido,
+        fibra: Boolean = _uiState.value.substituirFibra,
         espuma: Boolean = _uiState.value.substituirEspuma,
-        molas: Boolean = _uiState.value.substituirMolas,
         percinta: Boolean = _uiState.value.substituirPercinta,
+        madeira: Boolean = _uiState.value.substituirMadeira,
         chapas: Boolean = _uiState.value.substituirChapas,
+        molas: Boolean = _uiState.value.substituirMolas,
+        pes: Boolean = _uiState.value.substituirPes,
     ) {
         _uiState.update {
             it.copy(
-                substituirMadeira = madeira,
+                substituirTecido = tecido,
+                substituirFibra = fibra,
                 substituirEspuma = espuma,
-                substituirMolas = molas,
                 substituirPercinta = percinta,
+                substituirMadeira = madeira,
                 substituirChapas = chapas,
+                substituirMolas = molas,
+                substituirPes = pes,
             )
         }
-        // "O que será substituído" influencia os materiais; recalcula sem perder edições manuais.
+        // "O que será substituído" influencia os materiais; recalcula imediatamente.
         recalcularMateriaisSeNecessario()
     }
 
@@ -593,13 +608,13 @@ class OrcamentoViewModel @Inject constructor(
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Etapa 5 — Desconto em reais sobre o valor total e salvamento no Room
+    // Etapa 5 — Arredondamento opcional sobre o valor sugerido e salvamento no Room
     // ---------------------------------------------------------------------------------------------
 
-    fun atualizarDesconto(valor: String) {
+    fun atualizarValorArredondado(valor: String) {
         val filtrado = filtrarNumeroDecimal(valor)
         _uiState.update { estado ->
-            val atualizado = estado.copy(descontoReais = filtrado)
+            val atualizado = estado.copy(valorArredondado = filtrado)
             atualizado.copy(resumoFinanceiro = calcularFinanceiroPara(atualizado))
         }
     }
@@ -701,16 +716,22 @@ class OrcamentoViewModel @Inject constructor(
             return
         }
 
+        val checklist = montarChecklistReforma(estado)
         val itensCalculados = calcularMateriaisUseCase(
             tipoServico = estado.tipoServico,
             sofa = montarEspecificacoesSofa(estado),
-            checklistReforma = montarChecklistReforma(estado),
+            checklistReforma = checklist,
             catalogo = catalogoAtual,
         )
 
-        // Preserva edições manuais (RN04) de itens que continuam na lista após o recálculo.
+        // Preserva edições manuais (RN04) de itens que continuam ativos no orçamento.
+        // Em reformas, se a categoria foi desmarcada no checklist, a edição manual antiga é descartada.
         val manuaisAnteriores = estado.itensMateriais
-            .filter { it.item.editadoManualmente }
+            .filter { itemUi ->
+                itemUi.item.editadoManualmente &&
+                    (estado.tipoServico != TipoServico.REFORMA ||
+                        categoriaSelecionadaNaReforma(itemUi.item.categoria, checklist))
+            }
             .associateBy { it.item.chaveMaterial }
 
         val itensUi = itensCalculados.map { item ->
@@ -750,37 +771,19 @@ class OrcamentoViewModel @Inject constructor(
         val diaria = Formatadores.parseNumeroPtBr(estado.valorDiaria)
         val frete = Formatadores.parseNumeroPtBr(estado.valorFrete)
 
-        // Total calculado antes do desconto (base para aplicar o desconto em reais).
-        val base = calcularResumoFinanceiroUseCase(
+        // Campo "Arredondar?" vazio (ou sem dígitos) mantém o valor sugerido pelo app.
+        val valorArredondadoManual = estado.valorArredondado
+            .takeIf { it.any(Char::isDigit) }
+            ?.let { Formatadores.arredondar2Casas(Formatadores.parseNumeroPtBr(it).coerceAtLeast(0.0)) }
+
+        return calcularResumoFinanceiroUseCase(
             itens = itens,
             margemExtrasPercentual = margem,
             diasTrabalhados = dias,
             valorDiaria = diaria,
             custoFrete = frete,
+            valorSobrescritoManual = valorArredondadoManual,
         )
-
-        val desconto = estado.descontoReais
-            .takeIf { it.isNotBlank() }
-            ?.let { Formatadores.parseNumeroPtBr(it) }
-            ?.takeIf { it > 0.0 }
-
-        // Desconto em reais vira o valor final (nunca abaixo de zero). Sem desconto, usa o total.
-        val valorFinalManual = desconto?.let {
-            Formatadores.arredondar2Casas((base.totalCalculado - it).coerceAtLeast(0.0))
-        }
-
-        return if (valorFinalManual == null) {
-            base
-        } else {
-            calcularResumoFinanceiroUseCase(
-                itens = itens,
-                margemExtrasPercentual = margem,
-                diasTrabalhados = dias,
-                valorDiaria = diaria,
-                custoFrete = frete,
-                valorSobrescritoManual = valorFinalManual,
-            )
-        }
     }
 
     private fun montarOrcamentoDominio(estado: OrcamentoUiState): Orcamento {
@@ -792,7 +795,7 @@ class OrcamentoViewModel @Inject constructor(
             tipoServico = estado.tipoServico,
             cliente = DadosCliente(
                 nome = estado.nomeCliente.trim(),
-                telefone = estado.telefone.trim(),
+                telefone = Formatadores.formatarTelefone(estado.telefone),
                 dataEntregaTimestamp = Formatadores.parseDataParaTimestamp(estado.dataEntrega),
                 observacoes = estado.observacoes.trim(),
             ),
@@ -831,11 +834,14 @@ class OrcamentoViewModel @Inject constructor(
 
     private fun montarChecklistReforma(estado: OrcamentoUiState): ChecklistReforma =
         ChecklistReforma(
-            substituirMadeira = estado.substituirMadeira,
+            substituirTecido = estado.substituirTecido,
+            substituirFibra = estado.substituirFibra,
             substituirEspuma = estado.substituirEspuma,
-            substituirMolas = estado.substituirMolas,
             substituirPercinta = estado.substituirPercinta,
+            substituirMadeira = estado.substituirMadeira,
             substituirChapas = estado.substituirChapas,
+            substituirMolas = estado.substituirMolas,
+            substituirPes = estado.substituirPes,
         )
 
     private fun extrairAssinatura(estado: OrcamentoUiState): AssinaturaEspecificacoes =
@@ -855,24 +861,57 @@ class OrcamentoViewModel @Inject constructor(
         texto.filter { it.isDigit() || it == ',' || it == '.' }
 }
 
+/** Verifica se a [categoria] foi marcada para substituição no [checklist] de reforma. */
+internal fun categoriaSelecionadaNaReforma(
+    categoria: CategoriaMaterial,
+    checklist: ChecklistReforma,
+): Boolean = when (categoria) {
+    CategoriaMaterial.TECIDO -> checklist.substituirTecido
+    CategoriaMaterial.FIBRA -> checklist.substituirFibra
+    CategoriaMaterial.ESPUMA -> checklist.substituirEspuma
+    CategoriaMaterial.PERCINTA -> checklist.substituirPercinta
+    CategoriaMaterial.MADEIRA -> checklist.substituirMadeira
+    CategoriaMaterial.FOLHA -> checklist.substituirChapas
+    CategoriaMaterial.MOLA -> checklist.substituirMolas
+    CategoriaMaterial.PE -> checklist.substituirPes
+    CategoriaMaterial.OUTROS -> true
+}
+
 /**
  * Monta a sequência de sub-passos automáticos da Etapa 4, um input por tela.
  *
- * Ordem: quantidade de cada material, dias trabalhados, valor da diária, frete,
- * **margem de materiais (penúltimo)** e **o que será substituído (último, somente reforma)**.
+ * - Em **Reforma**: pergunta primeiro [SubPassoMateriais.OQueSeraSubstituido] (com todos os
+ *   materiais), depois pergunta apenas a quantidade dos materiais selecionados, seguido de
+ *   dias trabalhados, valor da diária, frete e margem de materiais extras.
+ * - Em **Sofá Novo**: pula o checklist e pergunta a quantidade de todos os materiais, seguido de
+ *   dias trabalhados, valor da diária, frete e margem de materiais extras.
  */
 fun montarSubPassosMateriais(estado: OrcamentoUiState): List<SubPassoMateriais> =
     buildList {
-        estado.itensMateriais.forEachIndexed { index, _ ->
-            add(SubPassoMateriais.QuantidadeMaterial(index))
+        if (estado.tipoServico == TipoServico.REFORMA) {
+            add(SubPassoMateriais.OQueSeraSubstituido)
+            val checklist = ChecklistReforma(
+                substituirTecido = estado.substituirTecido,
+                substituirFibra = estado.substituirFibra,
+                substituirEspuma = estado.substituirEspuma,
+                substituirPercinta = estado.substituirPercinta,
+                substituirMadeira = estado.substituirMadeira,
+                substituirChapas = estado.substituirChapas,
+                substituirMolas = estado.substituirMolas,
+                substituirPes = estado.substituirPes,
+            )
+            estado.itensMateriais.forEachIndexed { index, itemUi ->
+                if (categoriaSelecionadaNaReforma(itemUi.item.categoria, checklist)) {
+                    add(SubPassoMateriais.QuantidadeMaterial(index))
+                }
+            }
+        } else {
+            estado.itensMateriais.forEachIndexed { index, _ ->
+                add(SubPassoMateriais.QuantidadeMaterial(index))
+            }
         }
         add(SubPassoMateriais.DiasTrabalhados)
         add(SubPassoMateriais.ValorDiaria)
         add(SubPassoMateriais.Frete)
-        // margem de materiais fica no penúltimo sub-passo da Etapa 4
         add(SubPassoMateriais.MargemMateriais)
-        // o que será substituído fica como último sub-passo da Etapa 4 (somente em reformas)
-        if (estado.tipoServico == TipoServico.REFORMA) {
-            add(SubPassoMateriais.OQueSeraSubstituido)
-        }
     }

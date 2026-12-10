@@ -1,5 +1,6 @@
 package com.orcaconfort.app.ui.screens.orcamento
 
+import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,10 +21,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -32,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,8 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,6 +57,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import com.orcaconfort.app.R
 import com.orcaconfort.app.core.util.Formatadores
 import com.orcaconfort.app.domain.model.CategoriaMaterial
 import com.orcaconfort.app.domain.model.ItemMaterialOrcamento
@@ -59,6 +68,7 @@ import com.orcaconfort.app.domain.usecase.PdfOrcamentoGerado
 import com.orcaconfort.app.ui.components.AppIcons
 import com.orcaconfort.app.ui.components.BottomActionButtons
 import com.orcaconfort.app.ui.components.CompartilhamentoPdfHelper
+import com.orcaconfort.app.ui.components.DataVisualTransformation
 import com.orcaconfort.app.ui.components.DialogoEscolhaWhatsApp
 import com.orcaconfort.app.ui.components.OpcaoWhatsApp
 import com.orcaconfort.app.ui.components.OrcaDropdownField
@@ -66,6 +76,7 @@ import com.orcaconfort.app.ui.components.OrcaTextField
 import com.orcaconfort.app.ui.components.ScreenTopBar
 import com.orcaconfort.app.ui.components.StatusBadge
 import com.orcaconfort.app.ui.components.StepperHeader
+import com.orcaconfort.app.ui.components.TelefoneVisualTransformation
 import com.orcaconfort.app.ui.theme.BackgroundGray
 import com.orcaconfort.app.ui.theme.BadgeBackground
 import com.orcaconfort.app.ui.theme.BorderDark
@@ -79,6 +90,8 @@ import com.orcaconfort.app.ui.theme.TextMuted
 import com.orcaconfort.app.ui.theme.TextPrimary
 import com.orcaconfort.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.Locale
 
 @Composable
 fun OrcamentoScreen(
@@ -92,6 +105,7 @@ fun OrcamentoScreen(
     var dialogoWhatsApp by remember {
         mutableStateOf<Pair<PdfOrcamentoGerado, List<OpcaoWhatsApp>>?>(null)
     }
+    var mostrarDialogoConfirmarSaida by remember { mutableStateOf(false) }
 
     val mostrarErro: (String) -> Unit = { erro ->
         coroutineScope.launch {
@@ -106,9 +120,19 @@ fun OrcamentoScreen(
         }
     }
 
+    val solicitarSaidaParaHome: () -> Unit = {
+        if (!state.salvando && !state.gerandoPdf) {
+            if (state.possuiAlteracoesOuProgresso) {
+                mostrarDialogoConfirmarSaida = true
+            } else {
+                onBackToHome()
+            }
+        }
+    }
+
     val handleVoltar = {
         if (!viewModel.passoAnterior()) {
-            onBackToHome()
+            solicitarSaidaParaHome()
         }
     }
 
@@ -117,7 +141,8 @@ fun OrcamentoScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         OrcamentoScreenContent(
             state = state,
-            onBackClick = onBackToHome,
+            onBackClick = handleVoltar,
+            onHomeClick = solicitarSaidaParaHome,
             onVoltarPasso = handleVoltar,
             onStepClick = viewModel::irParaPasso,
             onProximoClick = viewModel::proximoPasso,
@@ -144,8 +169,21 @@ fun OrcamentoScreen(
             onUpdateQuantidadeMaterial = viewModel::atualizarQuantidadeItemMaterial,
             onRecalcularMateriais = viewModel::recalcularMateriaisAutomaticamente,
             onUpdateParametrosFinanceiros = viewModel::atualizarParametrosFinanceiros,
-            onUpdateDesconto = viewModel::atualizarDesconto,
+            onUpdateValorArredondado = viewModel::atualizarValorArredondado,
         )
+
+        if (mostrarDialogoConfirmarSaida) {
+            DialogoConfirmarSaidaOrcamento(
+                modoEdicao = state.modoEdicao,
+                onConfirmarSaida = {
+                    mostrarDialogoConfirmarSaida = false
+                    onBackToHome()
+                },
+                onContinuarEditando = {
+                    mostrarDialogoConfirmarSaida = false
+                },
+            )
+        }
 
         dialogoWhatsApp?.let { (pdfGerado, opcoes) ->
             DialogoEscolhaWhatsApp(
@@ -182,9 +220,72 @@ fun OrcamentoScreen(
 }
 
 @Composable
+private fun DialogoConfirmarSaidaOrcamento(
+    modoEdicao: Boolean,
+    onConfirmarSaida: () -> Unit,
+    onContinuarEditando: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onContinuarEditando,
+        containerColor = SurfaceWhite,
+        title = {
+            Text(
+                text = "Sair sem salvar?",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+            )
+        },
+        text = {
+            Text(
+                text = if (modoEdicao) {
+                    "As alterações feitas neste orçamento serão descartadas se você voltar para a tela inicial agora."
+                } else {
+                    "Os dados preenchidos neste orçamento serão descartados se você voltar para a tela inicial agora."
+                },
+                fontSize = 13.sp,
+                color = TextSecondary,
+                lineHeight = 19.sp,
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmarSaida,
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PrimaryBlack,
+                    contentColor = SurfaceWhite,
+                ),
+            ) {
+                Text(
+                    text = "Sair sem salvar",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onContinuarEditando,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, BorderDark),
+            ) {
+                Text(
+                    text = "Continuar editando",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+            }
+        },
+    )
+}
+
+@Composable
 fun OrcamentoScreenContent(
     state: OrcamentoUiState,
     onBackClick: () -> Unit,
+    onHomeClick: () -> Unit,
     onVoltarPasso: () -> Unit,
     onStepClick: (Int) -> Unit,
     onProximoClick: () -> Unit,
@@ -194,11 +295,11 @@ fun OrcamentoScreenContent(
     onUpdateModelo: (ModeloSofa, Boolean, String, TecidoOpcaoUi?, String) -> Unit,
     onUpdateNumeroPecas: (String) -> Unit,
     onUpdateDimensaoPeca: (Int, String, String, String) -> Unit,
-    onUpdateItensSubstituidos: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onUpdateItensSubstituidos: (Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onUpdateQuantidadeMaterial: (Int, String) -> Unit,
     onRecalcularMateriais: () -> Unit,
     onUpdateParametrosFinanceiros: (String, String, String, String) -> Unit,
-    onUpdateDesconto: (String) -> Unit,
+    onUpdateValorArredondado: (String) -> Unit,
 ) {
     val tituloTopo = if (state.modoEdicao) "Editar orçamento" else "Novo orçamento"
     val subtituloTopo =
@@ -215,6 +316,19 @@ fun OrcamentoScreenContent(
             title = tituloTopo,
             subtitle = subtituloTopo,
             onBackClick = onBackClick,
+            trailingContent = {
+                IconButton(
+                    onClick = onHomeClick,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_logo_estofados),
+                        contentDescription = "Voltar para a tela inicial",
+                        tint = PrimaryBlack,
+                        modifier = Modifier.size(width = 26.dp, height = 20.dp),
+                    )
+                }
+            },
         )
 
         StepperHeader(
@@ -252,7 +366,7 @@ fun OrcamentoScreenContent(
                 )
                 5 -> PassoResumoContent(
                     state = state,
-                    onUpdateDesconto = onUpdateDesconto,
+                    onUpdateValorArredondado = onUpdateValorArredondado,
                 )
             }
         }
@@ -285,6 +399,36 @@ private fun PassoClienteContent(
     state: OrcamentoUiState,
     onUpdateCliente: (String, String, String, String, TipoServico) -> Unit,
 ) {
+    val context = LocalContext.current
+    val abrirSeletorData = {
+        val calendario = Calendar.getInstance()
+        Formatadores.parseDataParaTimestamp(state.dataEntrega)?.let { timestamp ->
+            calendario.timeInMillis = timestamp
+        }
+        DatePickerDialog(
+            context,
+            { _, ano, mesZeroBased, dia ->
+                val dataDigitos = String.format(
+                    Locale.US,
+                    "%02d%02d%04d",
+                    dia,
+                    mesZeroBased + 1,
+                    ano,
+                )
+                onUpdateCliente(
+                    state.nomeCliente,
+                    state.telefone,
+                    dataDigitos,
+                    state.observacoes,
+                    state.tipoServico,
+                )
+            },
+            calendario.get(Calendar.YEAR),
+            calendario.get(Calendar.MONTH),
+            calendario.get(Calendar.DAY_OF_MONTH),
+        ).show()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -315,8 +459,10 @@ private fun PassoClienteContent(
             onValueChange = {
                 onUpdateCliente(state.nomeCliente, it, state.dataEntrega, state.observacoes, state.tipoServico)
             },
-            placeholder = "(00) 00000-0000",
+            placeholder = "(00)00000-0000",
             keyboardType = KeyboardType.Phone,
+            visualTransformation = TelefoneVisualTransformation(),
+            inputFilter = { Formatadores.somenteDigitos(it).take(11) },
             imeAction = ImeAction.Next,
         )
 
@@ -327,13 +473,21 @@ private fun PassoClienteContent(
                 onUpdateCliente(state.nomeCliente, state.telefone, it, state.observacoes, state.tipoServico)
             },
             placeholder = "dd/mm/aaaa",
+            keyboardType = KeyboardType.Number,
+            visualTransformation = DataVisualTransformation(),
+            inputFilter = { Formatadores.somenteDigitos(it).take(8) },
             trailingIcon = {
-                Icon(
-                    imageVector = AppIcons.Calendar,
-                    contentDescription = "Calendário",
-                    tint = TextMuted,
-                    modifier = Modifier.size(16.dp),
-                )
+                IconButton(
+                    onClick = abrirSeletorData,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Calendar,
+                        contentDescription = "Selecionar data de entrega",
+                        tint = PrimaryBlack,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             },
             imeAction = ImeAction.Next,
         )
@@ -724,42 +878,44 @@ private fun PassoPecasContent(
         }
 
         // Uma peça por tela; medidas L • P • A lado a lado para a Altura não ficar sob o teclado.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OrcaTextField(
-                label = "L • Largura",
-                value = peca.larguraCm,
-                onValueChange = { onUpdateDimensaoPeca(indicePeca, it, peca.profundidadeCm, peca.alturaCm) },
-                placeholder = "0",
-                suffix = "cm",
-                keyboardType = KeyboardType.Decimal,
-                modifier = Modifier.weight(1f),
-                focusRequester = focusRequester,
-                imeAction = ImeAction.Next,
-            )
-            OrcaTextField(
-                label = "P • Profund.",
-                value = peca.profundidadeCm,
-                onValueChange = { onUpdateDimensaoPeca(indicePeca, peca.larguraCm, it, peca.alturaCm) },
-                placeholder = "0",
-                suffix = "cm",
-                keyboardType = KeyboardType.Decimal,
-                modifier = Modifier.weight(1f),
-                imeAction = ImeAction.Next,
-            )
-            OrcaTextField(
-                label = "A • Altura",
-                value = peca.alturaCm,
-                onValueChange = { onUpdateDimensaoPeca(indicePeca, peca.larguraCm, peca.profundidadeCm, it) },
-                placeholder = "0",
-                suffix = "cm",
-                keyboardType = KeyboardType.Decimal,
-                modifier = Modifier.weight(1f),
-                imeAction = if (indicePeca < totalPecas - 1) ImeAction.Next else ImeAction.Done,
-                onImeAction = onProximoClick,
-            )
+        key(indicePeca) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OrcaTextField(
+                    label = "L • Largura",
+                    value = peca.larguraCm,
+                    onValueChange = { onUpdateDimensaoPeca(indicePeca, it, peca.profundidadeCm, peca.alturaCm) },
+                    placeholder = "0",
+                    suffix = "cm",
+                    keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.weight(1f),
+                    focusRequester = focusRequester,
+                    imeAction = ImeAction.Next,
+                )
+                OrcaTextField(
+                    label = "P • Profund.",
+                    value = peca.profundidadeCm,
+                    onValueChange = { onUpdateDimensaoPeca(indicePeca, peca.larguraCm, it, peca.alturaCm) },
+                    placeholder = "0",
+                    suffix = "cm",
+                    keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.weight(1f),
+                    imeAction = ImeAction.Next,
+                )
+                OrcaTextField(
+                    label = "A • Altura",
+                    value = peca.alturaCm,
+                    onValueChange = { onUpdateDimensaoPeca(indicePeca, peca.larguraCm, peca.profundidadeCm, it) },
+                    placeholder = "0",
+                    suffix = "cm",
+                    keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.weight(1f),
+                    imeAction = if (indicePeca < totalPecas - 1) ImeAction.Next else ImeAction.Done,
+                    onImeAction = onProximoClick,
+                )
+            }
         }
     }
 }
@@ -811,7 +967,7 @@ private fun OrcaCheckboxRow(
 private fun PassoMateriaisContent(
     state: OrcamentoUiState,
     onUpdateQuantidadeMaterial: (Int, String) -> Unit,
-    onUpdateItensSubstituidos: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onUpdateItensSubstituidos: (Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onRecalcularMateriais: () -> Unit,
     onUpdateParametrosFinanceiros: (String, String, String, String) -> Unit,
     onProximoClick: () -> Unit,
@@ -819,7 +975,18 @@ private fun PassoMateriaisContent(
     val isReforma = state.tipoServico == TipoServico.REFORMA
 
     // Sequência automática de sub-passos (um input por tela), montada pelo ViewModel.
-    val subPassos = remember(state.itensMateriais, state.tipoServico) {
+    val subPassos = remember(
+        state.itensMateriais,
+        state.tipoServico,
+        state.substituirTecido,
+        state.substituirFibra,
+        state.substituirEspuma,
+        state.substituirPercinta,
+        state.substituirMadeira,
+        state.substituirChapas,
+        state.substituirMolas,
+        state.substituirPes,
+    ) {
         montarSubPassosMateriais(state)
     }
     val totalSubPassos = subPassos.size.coerceAtLeast(1)
@@ -878,153 +1045,154 @@ private fun PassoMateriaisContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        when (subPasso) {
-            is SubPassoMateriais.QuantidadeMaterial -> {
-                val itemUi = state.itensMateriais.getOrNull(subPasso.indiceMaterial)
-                if (itemUi != null) {
-                    val item = itemUi.item
-                    val subtituloPreco =
-                        "${Formatadores.formatarMoeda(item.precoUnitarioSnapshot)}/${item.unidade}"
-                    val custoTexto = if (item.custoTotal > 0.0) {
-                        Formatadores.formatarValorSemSimbolo(item.custoTotal)
-                    } else {
-                        "--"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = SurfaceWhite,
-                        border = BorderStroke(1.dp, BorderGray),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+        key(subPasso) {
+            when (subPasso) {
+                // Em reformas, o checklist vem primeiro para filtrar quais materiais serão perguntados.
+                SubPassoMateriais.OQueSeraSubstituido -> if (isReforma) {
+                    OQueSeraSubstituidoStep(
+                        state = state,
+                        onUpdateItensSubstituidos = onUpdateItensSubstituidos,
+                    )
+                }
+
+                is SubPassoMateriais.QuantidadeMaterial -> {
+                    val itemUi = state.itensMateriais.getOrNull(subPasso.indiceMaterial)
+                    if (itemUi != null) {
+                        val item = itemUi.item
+                        val subtituloPreco =
+                            "${Formatadores.formatarMoeda(item.precoUnitarioSnapshot)}/${item.unidade}"
+                        val custoTexto = if (item.custoTotal > 0.0) {
+                            Formatadores.formatarValorSemSimbolo(item.custoTotal)
+                        } else {
+                            "--"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SurfaceWhite,
+                            border = BorderStroke(1.dp, BorderGray),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column {
-                                Text(
-                                    text = item.descricao,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextPrimary,
-                                )
-                                Text(
-                                    text = subtituloPreco,
-                                    fontSize = 11.sp,
-                                    color = TextSecondary,
-                                )
-                            }
-                            OrcaTextField(
-                                label = "Quantidade",
-                                value = itemUi.quantidadeTexto,
-                                onValueChange = { novoTexto ->
-                                    onUpdateQuantidadeMaterial(subPasso.indiceMaterial, novoTexto)
-                                },
-                                suffix = item.unidade,
-                                keyboardType = KeyboardType.Decimal,
-                                modifier = Modifier.fillMaxWidth(),
-                                focusRequester = focusRequester,
-                                imeAction = ImeAction.Next,
-                                onImeAction = onProximoClick,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(
-                                    text = "Custo (R$)",
-                                    fontSize = 11.sp,
-                                    color = TextSecondary,
+                                Column {
+                                    Text(
+                                        text = item.descricao,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = subtituloPreco,
+                                        fontSize = 11.sp,
+                                        color = TextSecondary,
+                                    )
+                                }
+                                OrcaTextField(
+                                    label = "Quantidade",
+                                    value = itemUi.quantidadeTexto,
+                                    onValueChange = { novoTexto ->
+                                        onUpdateQuantidadeMaterial(subPasso.indiceMaterial, novoTexto)
+                                    },
+                                    suffix = item.unidade,
+                                    keyboardType = KeyboardType.Decimal,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    focusRequester = focusRequester,
+                                    imeAction = ImeAction.Next,
+                                    onImeAction = onProximoClick,
                                 )
-                                Text(
-                                    text = custoTexto,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextPrimary,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Custo (R$)",
+                                        fontSize = 11.sp,
+                                        color = TextSecondary,
+                                    )
+                                    Text(
+                                        text = custoTexto,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            SubPassoMateriais.DiasTrabalhados -> CampoUnicoMaterial(
-                titulo = "Dias trabalhados",
-                label = "Dias Trab",
-                valor = state.diasTrabalhados,
-                suffix = "dias",
-                focusRequester = focusRequester,
-                onImeAction = onProximoClick,
-                onValorChange = { novo ->
-                    onUpdateParametrosFinanceiros(
-                        state.margemMateriaisExtras,
-                        novo,
-                        state.valorDiaria,
-                        state.valorFrete,
-                    )
-                },
-            )
-
-            SubPassoMateriais.ValorDiaria -> CampoUnicoMaterial(
-                titulo = "Valor Diária",
-                label = "Valor Diária (R$)",
-                valor = state.valorDiaria,
-                focusRequester = focusRequester,
-                onImeAction = onProximoClick,
-                onValorChange = { novo ->
-                    onUpdateParametrosFinanceiros(
-                        state.margemMateriaisExtras,
-                        state.diasTrabalhados,
-                        novo,
-                        state.valorFrete,
-                    )
-                },
-            )
-
-            SubPassoMateriais.Frete -> CampoUnicoMaterial(
-                titulo = "Frete",
-                label = "Frete (R$)",
-                valor = state.valorFrete,
-                focusRequester = focusRequester,
-                onImeAction = onProximoClick,
-                onValorChange = { novo ->
-                    onUpdateParametrosFinanceiros(
-                        state.margemMateriaisExtras,
-                        state.diasTrabalhados,
-                        state.valorDiaria,
-                        novo,
-                    )
-                },
-            )
-
-            // margem de materiais fica no penúltimo passo-a-passo do passo 4
-            SubPassoMateriais.MargemMateriais -> CampoUnicoMaterial(
-                titulo = "Margem de materiais",
-                label = "Margem de materiais extras (%)",
-                valor = state.margemMateriaisExtras,
-                suffix = "%",
-                focusRequester = focusRequester,
-                onImeAction = onProximoClick,
-                onValorChange = { novo ->
-                    onUpdateParametrosFinanceiros(
-                        novo,
-                        state.diasTrabalhados,
-                        state.valorDiaria,
-                        state.valorFrete,
-                    )
-                },
-            )
-
-            // o que será substituído fica como último passo-a-passo do passo 4 (somente em reformas)
-            SubPassoMateriais.OQueSeraSubstituido -> if (isReforma) {
-                OQueSeraSubstituidoStep(
-                    state = state,
-                    onUpdateItensSubstituidos = onUpdateItensSubstituidos,
+                SubPassoMateriais.DiasTrabalhados -> CampoUnicoMaterial(
+                    titulo = "Dias trabalhados",
+                    label = "Dias Trab",
+                    valor = state.diasTrabalhados,
+                    suffix = "dias",
+                    focusRequester = focusRequester,
+                    onImeAction = onProximoClick,
+                    onValorChange = { novo ->
+                        onUpdateParametrosFinanceiros(
+                            state.margemMateriaisExtras,
+                            novo,
+                            state.valorDiaria,
+                            state.valorFrete,
+                        )
+                    },
                 )
-            }
 
-            null -> Unit
+                SubPassoMateriais.ValorDiaria -> CampoUnicoMaterial(
+                    titulo = "Valor Diária",
+                    label = "Valor Diária (R$)",
+                    valor = state.valorDiaria,
+                    focusRequester = focusRequester,
+                    onImeAction = onProximoClick,
+                    onValorChange = { novo ->
+                        onUpdateParametrosFinanceiros(
+                            state.margemMateriaisExtras,
+                            state.diasTrabalhados,
+                            novo,
+                            state.valorFrete,
+                        )
+                    },
+                )
+
+                SubPassoMateriais.Frete -> CampoUnicoMaterial(
+                    titulo = "Frete",
+                    label = "Frete (R$)",
+                    valor = state.valorFrete,
+                    focusRequester = focusRequester,
+                    onImeAction = onProximoClick,
+                    onValorChange = { novo ->
+                        onUpdateParametrosFinanceiros(
+                            state.margemMateriaisExtras,
+                            state.diasTrabalhados,
+                            state.valorDiaria,
+                            novo,
+                        )
+                    },
+                )
+
+                SubPassoMateriais.MargemMateriais -> CampoUnicoMaterial(
+                    titulo = "Margem de materiais",
+                    label = "Margem de materiais extras (%)",
+                    valor = state.margemMateriaisExtras,
+                    suffix = "%",
+                    focusRequester = focusRequester,
+                    onImeAction = onProximoClick,
+                    onValorChange = { novo ->
+                        onUpdateParametrosFinanceiros(
+                            novo,
+                            state.diasTrabalhados,
+                            state.valorDiaria,
+                            state.valorFrete,
+                        )
+                    },
+                )
+
+                null -> Unit
+            }
         }
     }
 }
@@ -1062,11 +1230,11 @@ private fun CampoUnicoMaterial(
     }
 }
 
-/** Último sub-passo da Etapa 4 em reformas: o que será substituído. */
+/** Primeiro sub-passo da Etapa 4 em reformas: seleciona quais materiais serão substituídos. */
 @Composable
 private fun OQueSeraSubstituidoStep(
     state: OrcamentoUiState,
-    onUpdateItensSubstituidos: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onUpdateItensSubstituidos: (Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -1095,22 +1263,41 @@ private fun OQueSeraSubstituidoStep(
             }
 
             Text(
-                text = "Marque os materiais que entram neste orçamento. Itens desmarcados permanecem zerados.",
+                text = "Marque os materiais que serão trocados nesta reforma. A seguir, perguntaremos apenas sobre os itens selecionados.",
                 fontSize = 12.sp,
                 color = TextSecondary,
                 lineHeight = 16.sp,
             )
 
             OrcaCheckboxRow(
-                label = "Madeira",
-                checked = state.substituirMadeira,
+                label = "Tecido",
+                checked = state.substituirTecido,
                 onCheckedChange = {
                     onUpdateItensSubstituidos(
                         it,
+                        state.substituirFibra,
                         state.substituirEspuma,
-                        state.substituirMolas,
                         state.substituirPercinta,
+                        state.substituirMadeira,
                         state.substituirChapas,
+                        state.substituirMolas,
+                        state.substituirPes,
+                    )
+                },
+            )
+            OrcaCheckboxRow(
+                label = "Fibra siliconada",
+                checked = state.substituirFibra,
+                onCheckedChange = {
+                    onUpdateItensSubstituidos(
+                        state.substituirTecido,
+                        it,
+                        state.substituirEspuma,
+                        state.substituirPercinta,
+                        state.substituirMadeira,
+                        state.substituirChapas,
+                        state.substituirMolas,
+                        state.substituirPes,
                     )
                 },
             )
@@ -1119,24 +1306,14 @@ private fun OQueSeraSubstituidoStep(
                 checked = state.substituirEspuma,
                 onCheckedChange = {
                     onUpdateItensSubstituidos(
-                        state.substituirMadeira,
+                        state.substituirTecido,
+                        state.substituirFibra,
                         it,
+                        state.substituirPercinta,
+                        state.substituirMadeira,
+                        state.substituirChapas,
                         state.substituirMolas,
-                        state.substituirPercinta,
-                        state.substituirChapas,
-                    )
-                },
-            )
-            OrcaCheckboxRow(
-                label = "Molas",
-                checked = state.substituirMolas,
-                onCheckedChange = {
-                    onUpdateItensSubstituidos(
-                        state.substituirMadeira,
-                        state.substituirEspuma,
-                        it,
-                        state.substituirPercinta,
-                        state.substituirChapas,
+                        state.substituirPes,
                     )
                 },
             )
@@ -1145,11 +1322,30 @@ private fun OQueSeraSubstituidoStep(
                 checked = state.substituirPercinta,
                 onCheckedChange = {
                     onUpdateItensSubstituidos(
-                        state.substituirMadeira,
+                        state.substituirTecido,
+                        state.substituirFibra,
                         state.substituirEspuma,
+                        it,
+                        state.substituirMadeira,
+                        state.substituirChapas,
                         state.substituirMolas,
+                        state.substituirPes,
+                    )
+                },
+            )
+            OrcaCheckboxRow(
+                label = "Madeira",
+                checked = state.substituirMadeira,
+                onCheckedChange = {
+                    onUpdateItensSubstituidos(
+                        state.substituirTecido,
+                        state.substituirFibra,
+                        state.substituirEspuma,
+                        state.substituirPercinta,
                         it,
                         state.substituirChapas,
+                        state.substituirMolas,
+                        state.substituirPes,
                     )
                 },
             )
@@ -1158,17 +1354,52 @@ private fun OQueSeraSubstituidoStep(
                 checked = state.substituirChapas,
                 onCheckedChange = {
                     onUpdateItensSubstituidos(
-                        state.substituirMadeira,
+                        state.substituirTecido,
+                        state.substituirFibra,
                         state.substituirEspuma,
-                        state.substituirMolas,
                         state.substituirPercinta,
+                        state.substituirMadeira,
+                        it,
+                        state.substituirMolas,
+                        state.substituirPes,
+                    )
+                },
+            )
+            OrcaCheckboxRow(
+                label = "Molas",
+                checked = state.substituirMolas,
+                onCheckedChange = {
+                    onUpdateItensSubstituidos(
+                        state.substituirTecido,
+                        state.substituirFibra,
+                        state.substituirEspuma,
+                        state.substituirPercinta,
+                        state.substituirMadeira,
+                        state.substituirChapas,
+                        it,
+                        state.substituirPes,
+                    )
+                },
+            )
+            OrcaCheckboxRow(
+                label = "Pés",
+                checked = state.substituirPes,
+                onCheckedChange = {
+                    onUpdateItensSubstituidos(
+                        state.substituirTecido,
+                        state.substituirFibra,
+                        state.substituirEspuma,
+                        state.substituirPercinta,
+                        state.substituirMadeira,
+                        state.substituirChapas,
+                        state.substituirMolas,
                         it,
                     )
                 },
             )
 
             Text(
-                text = "Tecido e fibra entram automaticamente no cálculo do revestimento.",
+                text = "Itens desmarcados permanecem zerados e são pulados nas próximas telas.",
                 fontSize = 11.sp,
                 color = TextSecondary,
                 lineHeight = 15.sp,
@@ -1180,9 +1411,10 @@ private fun OQueSeraSubstituidoStep(
 @Composable
 private fun PassoResumoContent(
     state: OrcamentoUiState,
-    onUpdateDesconto: (String) -> Unit,
+    onUpdateValorArredondado: (String) -> Unit,
 ) {
     val resumo = state.resumoFinanceiro
+    val dataEntregaFormatada = Formatadores.formatarDataEntrada(state.dataEntrega)
 
     Column(
         modifier = Modifier
@@ -1228,7 +1460,7 @@ private fun PassoResumoContent(
                 color = TextSecondary,
             )
             Text(
-                text = "Entrega: ${state.dataEntrega.ifBlank { "Não informada" }}",
+                text = "Entrega: ${dataEntregaFormatada.ifBlank { "Não informada" }}",
                 fontSize = 12.sp,
                 color = TextSecondary,
             )
@@ -1251,8 +1483,12 @@ private fun PassoResumoContent(
                     valor = Formatadores.formatarMoeda(resumo.subtotalMateriais),
                 )
                 ResumoLinhaCusto(
-                    label = "Margem Extras (${Formatadores.formatarQuantidade(resumo.margemExtrasPercentual)}%)",
-                    valor = Formatadores.formatarMoeda(resumo.valorMargemExtras),
+                    label = if (resumo.acrescimoMateriaisExtras > 0.0) {
+                        "Materiais extras (com arredondamento)"
+                    } else {
+                        "Margem Extras (${Formatadores.formatarQuantidade(resumo.margemExtrasPercentual)}%)"
+                    },
+                    valor = Formatadores.formatarMoeda(resumo.valorMateriaisExtrasEfetivo),
                 )
                 ResumoLinhaCusto(
                     label = "Mão de obra (${Formatadores.formatarQuantidade(resumo.diasTrabalhados)} × ${Formatadores.formatarMoeda(resumo.valorDiaria)})",
@@ -1275,7 +1511,7 @@ private fun PassoResumoContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Valor Total",
+                        text = "Valor Sugerido",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
@@ -1292,35 +1528,32 @@ private fun PassoResumoContent(
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OrcaTextField(
-                label = "Desconto (R$)",
-                value = state.descontoReais,
-                onValueChange = onUpdateDesconto,
-                placeholder = "0,00",
+                label = "Arredondar? (R$)",
+                value = state.valorArredondado,
+                onValueChange = onUpdateValorArredondado,
+                placeholder = Formatadores.formatarValorSemSimbolo(resumo.totalCalculado),
                 keyboardType = KeyboardType.Decimal,
             )
 
-            val desconto = Formatadores
-                .parseNumeroPtBr(state.descontoReais)
-                .takeIf { it > 0.0 }
-            val textoDesconto = if (desconto == null) {
-                "Sem desconto. Será salvo o valor total calculado."
-            } else {
-                "Desconto de ${Formatadores.formatarMoeda(desconto)} sobre o total calculado."
+            val textoArredondamento = when {
+                resumo.descontoArredondamentoValor > 0.0 -> {
+                    "Abaixo do sugerido: desconto de ${Formatadores.formatarQuantidade(resumo.descontoArredondamentoPercentual)}% " +
+                        "(- ${Formatadores.formatarMoeda(resumo.descontoArredondamentoValor)}) será exibido no PDF."
+                }
+                resumo.acrescimoMateriaisExtras > 0.0 -> {
+                    "Acima do sugerido: + ${Formatadores.formatarMoeda(resumo.acrescimoMateriaisExtras)} " +
+                        "aplicado diretamente em Materiais Extras (${Formatadores.formatarMoeda(resumo.valorMateriaisExtrasEfetivo)}) no PDF."
+                }
+                else -> {
+                    "Deixe em branco para manter o valor sugerido (${Formatadores.formatarMoeda(resumo.totalCalculado)})."
+                }
             }
             Text(
-                text = textoDesconto,
+                text = textoArredondamento,
                 fontSize = 11.sp,
                 color = TextSecondary,
+                lineHeight = 15.sp,
             )
-
-            if (desconto != null) {
-                Text(
-                    text = "Valor final: ${Formatadores.formatarMoeda(resumo.valorFinalSalvo)}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                )
-            }
         }
 
         Surface(
@@ -1379,8 +1612,8 @@ private fun estadoPreview(passo: Int): OrcamentoUiState {
         passoAtual = passo,
         numeroOrcamento = "#024",
         nomeCliente = "Ana Souza",
-        telefone = "(11) 98765-4321",
-        dataEntrega = "20/11/2026",
+        telefone = "11987654321",
+        dataEntrega = "20112026",
         observacoes = "Reformar assentos e trocar o tecido.",
         tipoServico = TipoServico.REFORMA,
         modeloSofa = ModeloSofa.RETRATIL,
@@ -1391,6 +1624,8 @@ private fun estadoPreview(passo: Int): OrcamentoUiState {
         tecidoSelecionado = linho,
         corSelecionada = "Cinza",
         dimensoesPecas = listOf(DimensaoPecaUi("220", "95", "90")),
+        substituirTecido = true,
+        substituirFibra = true,
         substituirMadeira = true,
         substituirEspuma = true,
         substituirPercinta = true,
@@ -1424,7 +1659,7 @@ private fun estadoPreview(passo: Int): OrcamentoUiState {
         diasTrabalhados = "3",
         valorDiaria = "200,00",
         valorFrete = "120,00",
-        descontoReais = "58,90",
+        valorArredondado = "1650,00",
         resumoFinanceiro = ResumoFinanceiro(
             subtotalMateriais = 899.0,
             margemExtrasPercentual = 10.0,
@@ -1447,6 +1682,7 @@ private fun Passo4MateriaisPreview() {
         OrcamentoScreenContent(
             state = estadoPreview(4),
             onBackClick = {},
+            onHomeClick = {},
             onVoltarPasso = {},
             onStepClick = {},
             onProximoClick = {},
@@ -1456,11 +1692,11 @@ private fun Passo4MateriaisPreview() {
             onUpdateModelo = { _, _, _, _, _ -> },
             onUpdateNumeroPecas = {},
             onUpdateDimensaoPeca = { _, _, _, _ -> },
-            onUpdateItensSubstituidos = { _, _, _, _, _ -> },
+            onUpdateItensSubstituidos = { _, _, _, _, _, _, _, _ -> },
             onUpdateQuantidadeMaterial = { _, _ -> },
             onRecalcularMateriais = {},
             onUpdateParametrosFinanceiros = { _, _, _, _ -> },
-            onUpdateDesconto = {},
+            onUpdateValorArredondado = {},
         )
     }
 }
@@ -1472,6 +1708,7 @@ private fun Passo5ResumoPreview() {
         OrcamentoScreenContent(
             state = estadoPreview(5),
             onBackClick = {},
+            onHomeClick = {},
             onVoltarPasso = {},
             onStepClick = {},
             onProximoClick = {},
@@ -1481,11 +1718,11 @@ private fun Passo5ResumoPreview() {
             onUpdateModelo = { _, _, _, _, _ -> },
             onUpdateNumeroPecas = {},
             onUpdateDimensaoPeca = { _, _, _, _ -> },
-            onUpdateItensSubstituidos = { _, _, _, _, _ -> },
+            onUpdateItensSubstituidos = { _, _, _, _, _, _, _, _ -> },
             onUpdateQuantidadeMaterial = { _, _ -> },
             onRecalcularMateriais = {},
             onUpdateParametrosFinanceiros = { _, _, _, _ -> },
-            onUpdateDesconto = {},
+            onUpdateValorArredondado = {},
         )
     }
 }
